@@ -1,4 +1,4 @@
-import { getCachedXStoreApiResponse, queueXStoreOfflineOperation } from "@workspace/api-client-react";
+import { getCachedXStoreApiResponse, queueXStoreOfflineOperation, updateCachedXStoreApiResponses } from "@workspace/api-client-react";
 const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 
 export type PoultryCustomerRecord = {
@@ -159,7 +159,7 @@ async function queuePoultryInvoice(customerId: string, input: PoultryInvoiceInpu
   const amountReceived = Math.max(0, roundMoney(input.amountPaid));
   const amountPaid = Math.min(total, amountReceived);
   const extraCollection = roundMoney(Math.max(0, amountReceived - total));
-  return {
+  const result: PoultryInvoiceResult = {
     id,
     invoiceNo: 'PD-OFF-' + id.replaceAll('-', '').slice(0, 24).toUpperCase(),
     total,
@@ -172,6 +172,35 @@ async function queuePoultryInvoice(customerId: string, input: PoultryInvoiceInpu
     createdAt: new Date().toISOString(),
     cashierName: session?.name || '—',
   };
+  const delta = roundMoney(total - amountReceived);
+  await updateCachedXStoreApiResponses('/api/xstore/poultry/customers?', value =>
+    Array.isArray(value) ? (value as PoultryCustomer[]).map(customer => customer.id === customerId
+      ? { ...customer, balance: roundMoney(customer.balance + delta), totalSales: roundMoney(customer.totalSales + total), totalPaid: roundMoney(customer.totalPaid + amountReceived) }
+      : customer) : value,
+  );
+  await updateCachedXStoreApiResponses('/api/xstore/poultry/customers/' + encodeURIComponent(customerId) + '/statement?', value => {
+    if (!value || typeof value !== 'object' || !('summary' in value) || !('rows' in value)) return value;
+    const statement = value as PoultryStatement;
+    const invoiceRow: PoultryStatementRow = {
+      id, type: 'invoice', invoiceNo: result.invoiceNo, date: result.createdAt, actorName: result.cashierName,
+      total, paid: amountPaid, note: null,
+      items: input.items.map(item => {
+        const deadWeightKg = item.deadWeightKg || 0;
+        const deadTotal = roundMoney(deadWeightKg * item.unitPrice);
+        return { productName: item.productName, quantityKg: item.quantityKg, unitPrice: item.unitPrice, total: roundMoney(Math.max(0, item.quantityKg * item.unitPrice - deadTotal)), deadWeightKg, deadTotal };
+      }),
+    };
+    const paymentRow: PoultryStatementRow | null = extraCollection > 0 ? {
+      id: id + ':collection', type: 'payment', invoiceNo: null, date: result.createdAt, actorName: result.cashierName,
+      total: 0, paid: extraCollection, note: 'تحصيل من الرصيد السابق مع الفاتورة ' + result.invoiceNo, items: [],
+    } : null;
+    return {
+      ...statement,
+      summary: { ...statement.summary, totalKg: roundMoney(statement.summary.totalKg + input.items.reduce((sum, item) => sum + item.quantityKg, 0)), sales: roundMoney(statement.summary.sales + total), paid: roundMoney(statement.summary.paid + amountReceived), remaining: roundMoney(statement.summary.remaining + delta) },
+      rows: [...(paymentRow ? [paymentRow] : []), invoiceRow, ...statement.rows],
+    };
+  });
+  return result;
 }
 
 async function queuePoultryPayment(customerId: string, amount: number, note?: string, operationId?: string): Promise<PoultryPaymentResult> {
@@ -180,7 +209,28 @@ async function queuePoultryPayment(customerId: string, amount: number, note?: st
   const body = note === undefined ? { amount } : { amount, note };
   const id = await queueXStoreOfflineOperation('/api/xstore/poultry' + path, body, operationId);
   const session = await getCachedXStoreApiResponse<{ name?: string }>('/api/xstore/session');
-  return { id, amount: roundMoney(amount), createdAt: new Date().toISOString(), collectorName: session?.name || '—' };
+  const result: PoultryPaymentResult = { id, amount: roundMoney(amount), createdAt: new Date().toISOString(), collectorName: session?.name || '—' };
+  const isDebt = note !== undefined;
+  await updateCachedXStoreApiResponses('/api/xstore/poultry/customers?', value =>
+    Array.isArray(value) ? (value as PoultryCustomer[]).map(customer => customer.id === customerId
+      ? { ...customer, balance: roundMoney(customer.balance + (isDebt ? amount : -amount)), totalPaid: roundMoney(customer.totalPaid + (isDebt ? 0 : amount)) }
+      : customer) : value,
+  );
+  await updateCachedXStoreApiResponses('/api/xstore/poultry/customers/' + encodeURIComponent(customerId) + '/statement?', value => {
+    if (!value || typeof value !== 'object' || !('summary' in value) || !('rows' in value)) return value;
+    const statement = value as PoultryStatement;
+    const row: PoultryStatementRow = {
+      id, type: isDebt ? 'manual_debt' : 'payment', invoiceNo: null, date: result.createdAt,
+      actorName: result.collectorName, total: isDebt ? amount : 0, paid: isDebt ? 0 : amount,
+      note: isDebt ? 'مديونية يدوية: ' + note : null, items: [],
+    };
+    return {
+      ...statement,
+      summary: { ...statement.summary, paid: roundMoney(statement.summary.paid + (isDebt ? 0 : amount)), remaining: roundMoney(statement.summary.remaining + (isDebt ? amount : -amount)) },
+      rows: [row, ...statement.rows],
+    };
+  });
+  return result;
 }
 
 export const poultryApi = {
