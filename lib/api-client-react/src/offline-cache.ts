@@ -93,8 +93,8 @@ async function writeActiveUserId(userId: string | null): Promise<void> {
   });
 }
 
-export async function cacheXStoreApiResponse(url: string, value: unknown): Promise<void> {
-  if (!isSessionPayload(value)) {
+export async function cacheXStoreApiResponse(url: string, value: unknown, isSession = false): Promise<void> {
+  if (!isSession || !isSessionPayload(value)) {
     const userId = await readActiveUserId();
     if (!userId) return;
     await writeRecord({ key: cacheKey(userId, url), userId, cachedAt: Date.now(), value });
