@@ -2966,14 +2966,14 @@ function PosPage() {
    async function finish(){
      if(!cartLines.length||customerPhoneInvalid||cashAmountInvalid||transferSenderInvalid)return;
      const payload={invoiceNo:invoiceReference,saleType,items:cartLines.map(p=>({productId:p.id,quantity:p.count})),discountAmount:disc,paymentMethod:payment,amountReceived:payment==='cash'?roundMoney(cashAmount):total,transferSender:payment==='wallet'||payment==='instapay'?transferSender.trim():null,customerName:customerName.trim()||null,customerPhone:invoicePhone.trim()||null,tableNumber:isRestaurantStore?tableNumber.trim()||null:null,orderType:isRestaurantStore?orderType:null};
-     const saveLocally = async () => {
+     const saveLocally = async (operationId?: string) => {
        if (savingOfflineSale) return;
        setSavingOfflineSale(true);
        try {
-         const operationId=await queueXStoreOfflineOperation('/api/xstore/sales',payload);
+         const queuedOperationId=await queueXStoreOfflineOperation('/api/xstore/sales',payload,operationId);
          const createdAt=new Date();
          const localSale:Sale={
-           id:operationId,tenantId:session.data?.tenantId||'',tenantName:session.data?.tenantName||null,
+           id:queuedOperationId,tenantId:session.data?.tenantId||'',tenantName:session.data?.tenantName||null,
            invoiceNo:invoiceReference,saleType,cashierName:session.data?.name||'—',
            customerName:payload.customerName,customerPhone:payload.customerPhone,
            tableNumber:payload.tableNumber,orderType:payload.orderType,
@@ -3010,7 +3010,10 @@ function PosPage() {
      } catch(error) {
        const status = error && typeof error === 'object' && 'status' in error ? Number((error as {status?:unknown}).status) : 0;
        if(error instanceof TypeError || status >= 500 || !navigator.onLine) {
-         await saveLocally();
+         const operationId = error && typeof error === 'object' && 'idempotencyKey' in error
+           ? String((error as {idempotencyKey?:unknown}).idempotencyKey || '')
+           : undefined;
+         await saveLocally(operationId || undefined);
          checkout.reset();
        }
      }
