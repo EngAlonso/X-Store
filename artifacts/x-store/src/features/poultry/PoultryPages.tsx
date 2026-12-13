@@ -208,12 +208,31 @@ function PoultryCustomersView({ mode = 'customers', session }: { mode?: 'custome
     try{
       const j = await poultryApi.createInvoice(selected.id, { items: [{ productName: invoice.productName.trim() || 'فراخ', quantityKg: quantity, unitPrice, deadWeightKg }], amountPaid: amountReceived });
       setLastInvoice(j);
-      setNotice(j.extraCollection>0
-        ? 'تم تسجيل الفاتورة بقيمة '+fmt(j.total)+' ج.م، وتسجيل '+fmt(j.extraCollection)+' ج.م تحصيلًا من الرصيد السابق.'
-        : 'تم تسجيل الفاتورة '+j.invoiceNo+' بقيمة '+fmt(j.total)+' ج.م.');
       setInvoice({productName:'فراخ',quantityKg:'',unitPrice:'',deadWeightKg:'',amountPaid:''});
-      await loadCustomers();
-      await loadStatement(selected);
+      if (!navigator.onLine) {
+        const delta = roundMoney(j.total - j.amountReceived);
+        const updateCustomer = (row:PoultryCustomer) => row.id === selected.id
+          ? { ...row, balance: roundMoney(row.balance + delta), totalSales: roundMoney(row.totalSales + j.total), totalPaid: roundMoney(row.totalPaid + j.amountReceived) }
+          : row;
+        setCustomers(rows => rows.map(updateCustomer));
+        setSelected(current => current ? updateCustomer(current) : current);
+        setStatement(current => current ? {
+          ...current,
+          summary: { ...current.summary, totalKg: roundMoney(current.summary.totalKg + quantity), sales: roundMoney(current.summary.sales + j.total), paid: roundMoney(current.summary.paid + j.amountReceived), remaining: roundMoney(current.summary.remaining + delta) },
+          rows: [
+            ...(j.extraCollection > 0 ? [{ id: j.id + ':collection', type: 'payment' as const, invoiceNo: null, date: j.createdAt, actorName: j.cashierName, total: 0, paid: j.extraCollection, note: 'تحصيل من الرصيد السابق مع الفاتورة ' + j.invoiceNo, items: [] }] : []),
+            { id: j.id, type: 'invoice' as const, invoiceNo: j.invoiceNo, date: j.createdAt, actorName: j.cashierName, total: j.total, paid: j.amountPaid, note: null, items: [{ productName: invoice.productName.trim() || 'فراخ', quantityKg: quantity, unitPrice, total: j.total, deadWeightKg, deadTotal: deadTotalForInvoice }] },
+            ...current.rows,
+          ],
+        } : current);
+        setNotice('تم حفظ فاتورة الدواجن على الجهاز، وستتم مزامنتها تلقائيًا عند رجوع الإنترنت.');
+      } else {
+        setNotice(j.extraCollection>0
+          ? 'تم تسجيل الفاتورة بقيمة '+fmt(j.total)+' ج.م، وتسجيل '+fmt(j.extraCollection)+' ج.م تحصيلًا من الرصيد السابق.'
+          : 'تم تسجيل الفاتورة '+j.invoiceNo+' بقيمة '+fmt(j.total)+' ج.م.');
+        await loadCustomers();
+        await loadStatement(selected);
+      }
     }catch(e){setError(e instanceof Error?e.message:'تعذر تسجيل الفاتورة.');}
     finally{setBusy(false);}
   }
@@ -225,10 +244,24 @@ function PoultryCustomersView({ mode = 'customers', session }: { mode?: 'custome
     setBusy(true);setError('');setNotice('');
     try{
       const j = await poultryApi.collectPayment(selected.id, amount);
-      setNotice('تم تسجيل تحصيل '+fmt(j.amount)+' ج.م.');
       setPayment('');
-      await loadCustomers();
-      await loadStatement(selected);
+      if (!navigator.onLine) {
+        const updateCustomer = (row:PoultryCustomer) => row.id === selected.id
+          ? { ...row, balance: roundMoney(row.balance - j.amount), totalPaid: roundMoney(row.totalPaid + j.amount) }
+          : row;
+        setCustomers(rows => rows.map(updateCustomer));
+        setSelected(current => current ? updateCustomer(current) : current);
+        setStatement(current => current ? {
+          ...current,
+          summary: { ...current.summary, paid: roundMoney(current.summary.paid + j.amount), remaining: roundMoney(current.summary.remaining - j.amount) },
+          rows: [{ id: j.id, type: 'payment', invoiceNo: null, date: j.createdAt, actorName: j.collectorName, total: 0, paid: j.amount, note: null, items: [] }, ...current.rows],
+        } : current);
+        setNotice('تم حفظ التحصيل على الجهاز، وسيتم إرساله تلقائيًا عند رجوع الإنترنت.');
+      } else {
+        setNotice('تم تسجيل تحصيل '+fmt(j.amount)+' ج.م.');
+        await loadCustomers();
+        await loadStatement(selected);
+      }
     }catch(e){setError(e instanceof Error?e.message:'تعذر تسجيل التحصيل.');}
     finally{setBusy(false);}
   }
