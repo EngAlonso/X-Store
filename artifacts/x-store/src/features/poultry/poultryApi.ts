@@ -1,4 +1,6 @@
-import { cacheXStoreApiResponse, getCachedXStoreApiResponse, queueXStoreOfflineOperation } from "@workspace/api-client-react";
+import { getCachedXStoreApiResponse, queueXStoreOfflineOperation } from "@workspace/api-client-react";
+const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+
 export type PoultryCustomerRecord = {
   id: string;
   name: string;
