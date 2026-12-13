@@ -222,6 +222,7 @@ export async function queueXStoreOfflineOperation(url: string, body: unknown): P
     lastError: null,
   });
   if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("xstore:offline-queue-added"));
     window.dispatchEvent(new CustomEvent("xstore:offline-queue-updated"));
   }
   return id;
