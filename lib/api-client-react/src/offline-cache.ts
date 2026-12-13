@@ -189,6 +189,7 @@ export type XStoreOfflineOperation = {
   method: "POST" | "PATCH";
   body: string;
   createdAt: number;
+  sequence?: number;
   attempts: number;
   status: "pending" | "blocked";
   lastError: string | null;
@@ -209,6 +210,25 @@ function isQueueableXStoreUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+async function nextOutboxSequence(): Promise<number> {
+  const database = await openDatabase();
+  if (!database) throw new Error("التخزين المحلي غير متاح على هذا الجهاز.");
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(META_STORE, "readwrite");
+    const store = transaction.objectStore(META_STORE);
+    const request = store.get("outbox-sequence");
+    let sequence = 1;
+    request.onsuccess = () => {
+      const current = Number((request.result as { value?: unknown } | undefined)?.value || 0);
+      sequence = current + 1;
+      store.put({ key: "outbox-sequence", value: sequence });
+    };
+    request.onerror = () => reject(request.error ?? new Error("تعذر ترتيب العمليات المحفوظة."));
+    transaction.oncomplete = () => resolve(sequence);
+    transaction.onerror = () => reject(transaction.error ?? new Error("تعذر ترتيب العمليات المحفوظة."));
+  });
 }
 
 async function readAllOutbox(): Promise<XStoreOfflineOperation[]> {
@@ -256,6 +276,7 @@ export async function queueXStoreOfflineOperation(url: string, body: unknown, op
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
     throw new Error("معرّف العملية غير صالح.");
   }
+  const sequence = await nextOutboxSequence();
   await writeOutboxOperation({
     id,
     userId,
@@ -263,6 +284,7 @@ export async function queueXStoreOfflineOperation(url: string, body: unknown, op
     method,
     body: JSON.stringify(body),
     createdAt: Date.now(),
+    sequence,
     attempts: 0,
     status: "pending",
     lastError: null,
@@ -298,7 +320,7 @@ export async function flushXStoreOfflineQueue(): Promise<{ synced: number; pendi
   if (!userId) return { synced: 0, pending: 0, blocked: 0 };
   const operations = (await readAllOutbox())
     .filter((operation) => operation.userId === userId && operation.status === "pending")
-    .sort((left, right) => left.createdAt - right.createdAt);
+    .sort((left, right) => (left.sequence ?? left.createdAt) - (right.sequence ?? right.createdAt));
   let synced = 0;
 
   for (const operation of operations) {
