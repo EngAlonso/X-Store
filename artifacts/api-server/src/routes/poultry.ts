@@ -197,14 +197,6 @@ router.patch("/xstore/poultry/customers/:customerId", async (req, res): Promise<
   if (!(await ensurePoultryTenantAccess(user, res))) return;
   const [existing] = await db.select().from(xstoreCustomers).where(and(eq(xstoreCustomers.id, req.params.customerId), eq(xstoreCustomers.tenantId, user.tenantId))).limit(1);
   if (!existing) { res.status(404).json({ error: "العميل غير موجود." }); return; }
-  if (typeof req.body?.expectedUpdatedAt === "string") {
-    const expectedUpdatedAt = Date.parse(req.body.expectedUpdatedAt);
-    if (!Number.isFinite(expectedUpdatedAt)) { res.status(400).json({ error: "إصدار بيانات العميل غير صالح." }); return; }
-    if (existing.updatedAt.getTime() > expectedUpdatedAt) {
-      res.status(409).json({ error: "تم تعديل بيانات العميل من جهاز آخر. حدّث البيانات قبل إعادة المحاولة." });
-      return;
-    }
-  }
   const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
   const phone = typeof req.body?.phone === "string" ? req.body.phone.trim() : "";
   const shopName = typeof req.body?.shopName === "string" ? req.body.shopName.trim() : "";
