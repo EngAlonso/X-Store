@@ -290,6 +290,8 @@ async function queuePoultryCustomer(input: PoultryCustomerInput, operationId?: s
     totalPaid: 0,
   };
   await queueXStoreOfflineOperation('/api/xstore/poultry/customers', input, id);
+  const cachedCustomers = await getCachedXStoreApiResponse<PoultryCustomer[]>('/api/xstore/poultry/customers?search=');
+  if (!cachedCustomers) await cacheXStoreApiResponse('/api/xstore/poultry/customers?search=', [customer]);
   await updateCachedXStoreApiResponses('/api/xstore/poultry/customers?', value =>
     Array.isArray(value) && !(value as PoultryCustomer[]).some(row => row.id === id)
       ? [customer, ...(value as PoultryCustomer[])]
