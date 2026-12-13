@@ -32,7 +32,12 @@ function openDatabase(): Promise<IDBDatabase | null> {
         database.createObjectStore(OUTBOX_STORE, { keyPath: "id" });
       }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      if (typeof navigator !== "undefined" && navigator.storage?.persist) {
+        void navigator.storage.persist().catch(() => false);
+      }
+      resolve(request.result);
+    };
     request.onerror = () => resolve(null);
     request.onblocked = () => resolve(null);
   });
