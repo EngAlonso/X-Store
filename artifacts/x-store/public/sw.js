@@ -20,7 +20,7 @@ async function precacheAppShell() {
       statusText: response.statusText,
       headers: response.headers,
     }));
-    const assetPaths = [...html.matchAll(/(?:src|href)=["']([^"']+\\.(?:js|css)(?:\\?[^"']*)?)["']/gi)]
+    const assetPaths = [...html.matchAll(/(?:src|href)=["']([^"']+\.(?:js|css)(?:\?[^"']*)?)["']/gi)]
       .map(match => match[1])
       .filter(path => path.startsWith("/") || path.startsWith(self.location.origin));
     await Promise.all(assetPaths.map(async path => {
