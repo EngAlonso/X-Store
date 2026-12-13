@@ -316,8 +316,29 @@ router.post("/xstore/poultry/customers/:customerId/invoices", async (req, res): 
   const user = getXStoreUser(res);
   if (!user.tenantId || !hasRole(user, ["tenant_admin", "cashier", "retail_sales"])) { res.status(403).json({ error: "ليس لديك صلاحية إنشاء فاتورة دواجن." }); return; }
   if (!(await ensurePoultryTenantAccess(user, res))) return;
+  const operationId = req.get("Idempotency-Key")?.trim() || null;
+  if (operationId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId)) { res.status(400).json({ error: "معرّف العملية غير صالح." }); return; }
   const [customer] = await db.select().from(xstoreCustomers).where(and(eq(xstoreCustomers.id, req.params.customerId), eq(xstoreCustomers.tenantId, user.tenantId))).limit(1);
   if (!customer) { res.status(404).json({ error: "العميل غير موجود." }); return; }
+  if (operationId) {
+    const [existing] = await db.select().from(xstorePoultryInvoices).where(eq(xstorePoultryInvoices.id, operationId)).limit(1);
+    if (existing) {
+      if (existing.tenantId !== user.tenantId || existing.customerId !== customer.id || existing.cashierUserId !== user.id) { res.status(409).json({ error: "معرّف العملية مستخدم في عملية أخرى." }); return; }
+      const existingItems = await db.select().from(xstorePoultryInvoiceItems).where(eq(xstorePoultryInvoiceItems.invoiceId, existing.id));
+      const [extraRow] = await db.select({ amount: xstorePoultryPayments.amount }).from(xstorePoultryPayments).where(and(eq(xstorePoultryPayments.customerId, customer.id), eq(xstorePoultryPayments.tenantId, user.tenantId), eq(xstorePoultryPayments.note, "تحصيل من الرصيد السابق مع الفاتورة " + existing.invoiceNo)));
+      const extraCollection = roundMoney(toNumber(extraRow?.amount));
+      res.status(200).json({
+        id: existing.id, invoiceNo: existing.invoiceNo, total: toNumber(existing.total),
+        deadWeightKg: roundMoney(existingItems.reduce((sum, item) => sum + toNumber(item.deadWeightKg), 0)),
+        deadTotal: roundMoney(existingItems.reduce((sum, item) => sum + toNumber(item.deadTotal), 0)),
+        amountPaid: toNumber(existing.amountPaid), extraCollection,
+        amountReceived: roundMoney(toNumber(existing.amountPaid) + extraCollection),
+        balance: roundMoney(toNumber(existing.total) - toNumber(existing.amountPaid)),
+        createdAt: iso(existing.createdAt), cashierName: user.name,
+      });
+      return;
+    }
+  }
 
   const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
   const items = rawItems
@@ -365,10 +386,13 @@ router.post("/xstore/poultry/customers/:customerId/invoices", async (req, res): 
 
   const amountPaid = Math.min(total, amountReceived);
   const extraCollection = roundMoney(Math.max(0, amountReceived - total));
-  const invoiceNo = "PD-" + new Date().toISOString().slice(0,10).replaceAll("-","") + "-" + Math.random().toString(36).slice(2,7).toUpperCase();
+  const invoiceNo = operationId
+    ? "PD-OFF-" + operationId.replaceAll("-", "").slice(0, 24).toUpperCase()
+    : "PD-" + new Date().toISOString().slice(0,10).replaceAll("-","") + "-" + Math.random().toString(36).slice(2,7).toUpperCase();
 
   const invoice = await db.transaction(async tx => {
     const [created] = await tx.insert(xstorePoultryInvoices).values({
+      ...(operationId ? { id: operationId } : {}),
       tenantId:user.tenantId!,
       customerId:customer.id,
       cashierUserId:user.id,
@@ -435,11 +459,21 @@ router.post("/xstore/poultry/customers/:customerId/payments", async (req, res): 
   const user = getXStoreUser(res);
   if (!user.tenantId || !hasRole(user, ["tenant_admin", "cashier", "collector"])) { res.status(403).json({ error: "ليس لديك صلاحية تسجيل تحصيل." }); return; }
   if (!(await ensurePoultryTenantAccess(user, res))) return;
+  const operationId = req.get("Idempotency-Key")?.trim() || null;
+  if (operationId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId)) { res.status(400).json({ error: "معرّف العملية غير صالح." }); return; }
   const [customer] = await db.select().from(xstoreCustomers).where(and(eq(xstoreCustomers.id,req.params.customerId),eq(xstoreCustomers.tenantId,user.tenantId))).limit(1);
   if (!customer) { res.status(404).json({ error: "العميل غير موجود." }); return; }
+  if (operationId) {
+    const [existing] = await db.select().from(xstorePoultryPayments).where(eq(xstorePoultryPayments.id, operationId)).limit(1);
+    if (existing) {
+      if (existing.tenantId !== user.tenantId || existing.customerId !== customer.id || existing.cashierUserId !== user.id) { res.status(409).json({ error: "معرّف العملية مستخدم في عملية أخرى." }); return; }
+      res.status(200).json({ id: existing.id, amount: roundMoney(toNumber(existing.amount)), createdAt: iso(existing.createdAt), collectorName: user.name });
+      return;
+    }
+  }
   const amount = Number(req.body?.amount);
   if (!Number.isFinite(amount) || amount<=0) { res.status(400).json({ error: "أدخل مبلغ تحصيل صحيح." }); return; }
-  const [payment] = await db.insert(xstorePoultryPayments).values({tenantId:user.tenantId,customerId:customer.id,cashierUserId:user.id,amount:String(roundMoney(amount)),note:typeof req.body?.note==="string"?req.body.note.trim()||null:null}).returning();
+  const [payment] = await db.insert(xstorePoultryPayments).values({...(operationId ? {id:operationId} : {}),tenantId:user.tenantId,customerId:customer.id,cashierUserId:user.id,amount:String(roundMoney(amount)),note:typeof req.body?.note==="string"?req.body.note.trim()||null:null}).returning();
   if (!payment) { res.status(500).json({ error: "تعذر تسجيل التحصيل." }); return; }
   await audit(user,"poultry.payment_collected",user.tenantId,"poultry_payment",payment.id,"تم تحصيل "+roundMoney(amount)+" من العميل "+customer.name);
   res.status(201).json({id:payment.id,amount:roundMoney(amount),createdAt:iso(payment.createdAt),collectorName:user.name});
