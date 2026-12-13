@@ -228,6 +228,12 @@ export async function queueXStoreOfflineOperation(url: string, body: unknown, op
     window.dispatchEvent(new CustomEvent("xstore:offline-queue-added"));
     window.dispatchEvent(new CustomEvent("xstore:offline-queue-updated"));
   }
+  if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+    void navigator.serviceWorker.ready.then(registration => {
+      const syncManager = (registration as ServiceWorkerRegistration & { sync?: { register: (tag: string) => Promise<void> } }).sync;
+      return syncManager?.register("xstore-offline-sync");
+    }).catch(() => undefined);
+  }
   return id;
 }
 
