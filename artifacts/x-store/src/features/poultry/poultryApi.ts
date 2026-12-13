@@ -98,7 +98,7 @@ async function poultryRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || 'GET').toUpperCase();
   if (
     method === 'POST' &&
-    /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(url) &&
+    (url === '/api/xstore/poultry/customers' || /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(url)) &&
     !headers.has('Idempotency-Key') &&
     typeof crypto !== 'undefined' &&
     typeof crypto.randomUUID === 'function'
