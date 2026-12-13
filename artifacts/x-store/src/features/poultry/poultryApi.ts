@@ -110,6 +110,10 @@ async function poultryRequest<T>(path: string, init?: RequestInit): Promise<T> {
   }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if ((!init?.method || init.method.toUpperCase() === 'GET') && response.status >= 500) {
+      const cached = await getCachedXStoreApiResponse<T>(url);
+      if (cached !== null) return cached;
+    }
     const message = payload && typeof payload.error === 'string' ? payload.error : 'تعذر تنفيذ العملية.';
     throw new Error(message);
   }
