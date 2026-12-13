@@ -19,7 +19,7 @@ import {
   useGetXStoreProfitLossReport, useListXStoreSubscriptionPayments, useListXStoreTeam, useListXStoreTenants, useReleaseXStoreHeldSale, useUpdateXStoreProduct,
   useUpdateXStoreTenant, useUpdateXStoreTenantCredentials, useUpdateXStoreContactSettings, useUpdateXStoreStoreSettings, useCheckoutXStoreSale,
   getXStoreOfflineQueueSummary, flushXStoreOfflineQueue, queueXStoreOfflineOperation,
-  cacheXStoreApiResponse, getCachedXStoreApiResponse,
+  cacheXStoreApiResponse, getCachedXStoreApiResponse, updateCachedXStoreApiResponses,
 } from '@workspace/api-client-react';
 import type { AuthStatus, HeldSale, Product, Tenant, Sale, SaleInvoiceItem, SessionUser, TeamMember, TeamPermission } from '@workspace/api-client-react';
 import { Route, Switch, Redirect, Link, useLocation, Router as WouterRouter } from 'wouter';
@@ -2994,6 +2994,7 @@ function PosPage() {
          const cachedProducts = await getCachedXStoreApiResponse<Product[]>('/api/xstore/products');
          if (cachedProducts) await cacheXStoreApiResponse('/api/xstore/products',updateLocalStock(cachedProducts));
          qc.setQueryData<Sale[]>(getListXStoreSalesQueryKey(),previous=>[localSale,...(previous||[])]);
+         await updateCachedXStoreApiResponses('/api/xstore/sales',value=>Array.isArray(value)?[localSale,...(value as Sale[]).filter(sale=>sale.id!==localSale.id)]:value);
          setCart({});setDiscount('0');setReceived('');setTransferSender('');setCustomerName('');setCustomerPhone('');setTableNumber('');setOrderType('external');setPhoneCountryOverride(null);setInvoiceReference(createHeldInvoiceReference());setPayment('cash');
          setNotice('تم حفظ الفاتورة على هذا الجهاز، وستتم مزامنتها تلقائيًا عند رجوع الإنترنت.');
        } catch(error) {
