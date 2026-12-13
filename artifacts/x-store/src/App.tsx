@@ -864,6 +864,17 @@ function SignUpPage() { return <Redirect to="/sign-in"/>; }
 function AppShell({ children, user, refetch }: { children: ReactNode; user: SessionUser; refetch: () => unknown }) {
   const isPoultryStore = user.storeType === 'poultry';
   const [location, setLocation] = useLocation(); const [open,setOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine);
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
   const displayScaleKey = `xstore-display-scale:${user.id}`;
   const [displayScale, setDisplayScale] = useState(() => {
     try {
@@ -1056,6 +1067,9 @@ function AppShell({ children, user, refetch }: { children: ReactNode; user: Sess
                 {(!isPoultryStore || canSeePoultryNotifications) && <span className="top-avatar">{user.name.slice(0,1)}</span>}
               </div>
             </header>
+            {!isOnline && <div role="status" aria-live="polite" style={{ margin: '12px 20px 0', padding: '10px 14px', border: '1px solid #d8a44b', borderRadius: 10, background: '#fff8e8', color: '#79520b', fontWeight: 700, fontSize: 13 }}>
+              الاتصال بالإنترنت مقطوع — يتم عرض آخر بيانات محفوظة على هذا الجهاز. البيع والتحصيل وتعديل البيانات لن تُحفظ دون اتصال في هذه المرحلة.
+            </div>}
             <main className="main-content">{children}</main>
           </div>
         </div>
