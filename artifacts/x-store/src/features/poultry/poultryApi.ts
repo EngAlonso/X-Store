@@ -1,4 +1,4 @@
-import { cacheXStoreApiResponse, getCachedXStoreApiResponse } from "@workspace/api-client-react";
+import { cacheXStoreApiResponse, getCachedXStoreApiResponse, queueXStoreOfflineOperation } from "@workspace/api-client-react";
 export type PoultryCustomerRecord = {
   id: string;
   name: string;
@@ -136,14 +136,48 @@ export const poultryApi = {
   getStatement(customerId: string, from: string, to: string) {
     return poultryRequest<PoultryStatement>('/customers/' + encodeURIComponent(customerId) + '/statement?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
   },
-  createInvoice(customerId: string, input: PoultryInvoiceInput) {
-    return poultryRequest<PoultryInvoiceResult>('/customers/' + encodeURIComponent(customerId) + '/invoices', { method: 'POST', body: JSON.stringify(input) });
+  async createInvoice(customerId: string, input: PoultryInvoiceInput) {
+    const path = '/customers/' + encodeURIComponent(customerId) + '/invoices';
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const operationId = await queueXStoreOfflineOperation('/api/xstore/poultry' + path, input);
+      const session = await getCachedXStoreApiResponse<{ name?: string }>('/api/xstore/session');
+      const total = roundMoney(input.items.reduce((sum, item) => sum + Math.max(0, roundMoney(item.quantityKg * item.unitPrice) - roundMoney((item.deadWeightKg || 0) * item.unitPrice)), 0));
+      const amountReceived = Math.max(0, roundMoney(input.amountPaid));
+      const amountPaid = Math.min(total, amountReceived);
+      const extraCollection = roundMoney(Math.max(0, amountReceived - total));
+      return {
+        id: operationId,
+        invoiceNo: 'PD-OFF-' + operationId.replaceAll('-', '').slice(0, 24).toUpperCase(),
+        total,
+        deadWeightKg: roundMoney(input.items.reduce((sum, item) => sum + (item.deadWeightKg || 0), 0)),
+        deadTotal: roundMoney(input.items.reduce((sum, item) => sum + roundMoney((item.deadWeightKg || 0) * item.unitPrice), 0)),
+        amountPaid,
+        extraCollection,
+        amountReceived,
+        balance: roundMoney(total - amountPaid),
+        createdAt: new Date().toISOString(),
+        cashierName: session?.name || '—',
+      } satisfies PoultryInvoiceResult;
+    }
+    return poultryRequest<PoultryInvoiceResult>(path, { method: 'POST', body: JSON.stringify(input) });
   },
-  collectPayment(customerId: string, amount: number) {
-    return poultryRequest<PoultryPaymentResult>('/customers/' + encodeURIComponent(customerId) + '/payments', { method: 'POST', body: JSON.stringify({ amount }) });
+  async collectPayment(customerId: string, amount: number) {
+    const path = '/customers/' + encodeURIComponent(customerId) + '/payments';
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const operationId = await queueXStoreOfflineOperation('/api/xstore/poultry' + path, { amount });
+      const session = await getCachedXStoreApiResponse<{ name?: string }>('/api/xstore/session');
+      return { id: operationId, amount: roundMoney(amount), createdAt: new Date().toISOString(), collectorName: session?.name || '—' };
+    }
+    return poultryRequest<PoultryPaymentResult>(path, { method: 'POST', body: JSON.stringify({ amount }) });
   },
-  addManualDebt(customerId: string, amount: number, note: string) {
-    return poultryRequest<PoultryPaymentResult>('/customers/' + encodeURIComponent(customerId) + '/manual-debt', { method: 'POST', body: JSON.stringify({ amount, note }) });
+  async addManualDebt(customerId: string, amount: number, note: string) {
+    const path = '/customers/' + encodeURIComponent(customerId) + '/manual-debt';
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const operationId = await queueXStoreOfflineOperation('/api/xstore/poultry' + path, { amount, note });
+      const session = await getCachedXStoreApiResponse<{ name?: string }>('/api/xstore/session');
+      return { id: operationId, amount: roundMoney(amount), createdAt: new Date().toISOString(), collectorName: session?.name || '—' };
+    }
+    return poultryRequest<PoultryPaymentResult>(path, { method: 'POST', body: JSON.stringify({ amount, note }) });
   },
   listInvoices(from = '', to = '', search = '') {
     const params = new URLSearchParams();
