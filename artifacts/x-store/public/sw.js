@@ -133,7 +133,7 @@ async function syncOfflineOperations() {
     if (!userId) return 0;
     const operations = (await readAllOfflineOperations(database))
       .filter(operation => operation.userId === userId && operation.status === "pending")
-      .sort((left, right) => left.createdAt - right.createdAt);
+      .sort((left, right) => (left.sequence || left.createdAt) - (right.sequence || right.createdAt));
     let synced = 0;
 
     for (const operation of operations) {
