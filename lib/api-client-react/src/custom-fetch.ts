@@ -1,3 +1,5 @@
+import { cacheXStoreApiResponse, clearCachedXStoreSession, getCachedXStoreApiResponse } from "./offline-cache";
+
 export type CustomFetchOptions = RequestInit & {
   responseType?: "json" | "text" | "blob" | "auto";
 };
@@ -9,6 +11,23 @@ export type BodyType<T> = T;
 export type AuthTokenGetter = () => Promise<string | null> | string | null;
 
 const NO_BODY_STATUS = new Set([204, 205, 304]);
+
+function isXStoreApiRequest(url: string): boolean {
+  try {
+    return new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost").pathname.startsWith("/api/xstore/");
+  } catch {
+    return false;
+  }
+}
+
+function isXStoreSessionRequest(url: string): boolean {
+  try {
+    return new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost").pathname === "/api/xstore/session";
+  } catch {
+    return false;
+  }
+}
+
 const DEFAULT_JSON_ACCEPT = "application/json, application/problem+json";
 
 // ---------------------------------------------------------------------------
@@ -360,12 +379,28 @@ export async function customFetch<T = unknown>(
 
   const requestInfo = { method, url: resolveUrl(input) };
 
-  const response = await fetch(input, { ...init, method, headers });
+  let response: Response;
+  try {
+    response = await fetch(input, { ...init, method, headers });
+  } catch (error) {
+    if (method === "GET" && isXStoreApiRequest(requestInfo.url)) {
+      const cached = await getCachedXStoreApiResponse<T>(requestInfo.url);
+      if (cached !== null) return cached;
+    }
+    throw error;
+  }
 
   if (!response.ok) {
     const errorData = await parseErrorBody(response, method);
     throw new ApiError(response, errorData, requestInfo);
   }
 
-  return (await parseSuccessBody(response, responseType, requestInfo)) as T;
+  const result = await parseSuccessBody(response, responseType, requestInfo);
+  if (method === "GET" && isXStoreApiRequest(requestInfo.url) && responseType !== "blob") {
+    await cacheXStoreApiResponse(requestInfo.url, result, isXStoreSessionRequest(requestInfo.url));
+  }
+  if (method === "POST" && /\/api\/xstore\/auth\/logout\/?(?:\?.*)?$/.test(requestInfo.url)) {
+    await clearCachedXStoreSession();
+  }
+  return result as T;
 }
