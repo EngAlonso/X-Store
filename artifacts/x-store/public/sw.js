@@ -1,4 +1,4 @@
-const CACHE_NAME = "x-store-pwa-v2";
+const CACHE_NAME = "x-store-pwa-v3";
 const APP_SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -76,4 +76,108 @@ self.addEventListener("fetch", (event) => {
         });
     }),
   );
+});
+
+
+const OFFLINE_DB_NAME = "xstore-online-offline";
+const OFFLINE_DB_VERSION = 2;
+
+function openOfflineDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(OFFLINE_DB_NAME, OFFLINE_DB_VERSION);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("Offline database upgrade is blocked."));
+  });
+}
+
+function readAllOfflineOperations(database) {
+  return new Promise((resolve, reject) => {
+    const request = database.transaction("outbox", "readonly").objectStore("outbox").getAll();
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function readActiveOfflineUser(database) {
+  return new Promise((resolve, reject) => {
+    const request = database.transaction("meta", "readonly").objectStore("meta").get("active-user");
+    request.onsuccess = () => resolve(request.result?.value || null);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function syncOfflineOperations() {
+  const database = await openOfflineDatabase();
+  try {
+    const userId = await readActiveOfflineUser(database);
+    if (!userId) return 0;
+    const operations = (await readAllOfflineOperations(database))
+      .filter(operation => operation.userId === userId && operation.status === "pending")
+      .sort((left, right) => left.createdAt - right.createdAt);
+    let synced = 0;
+
+    for (const operation of operations) {
+      let response;
+      try {
+        response = await fetch(operation.url, {
+          method: operation.method,
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": operation.id,
+          },
+          body: operation.body,
+        });
+      } catch {
+        break;
+      }
+
+      if (response.ok) {
+        await new Promise((resolve, reject) => {
+          const transaction = database.transaction("outbox", "readwrite");
+          transaction.objectStore("outbox").delete(operation.id);
+          transaction.oncomplete = resolve;
+          transaction.onerror = () => reject(transaction.error);
+        });
+        synced += 1;
+        continue;
+      }
+
+      const blocked = response.status >= 400 && response.status < 500 && response.status !== 401;
+      let message = "تعذرت مزامنة العملية.";
+      try {
+        const payload = await response.clone().json();
+        if (typeof payload.error === "string") message = payload.error;
+      } catch {
+        // Keep the generic message for non-JSON responses.
+      }
+      await new Promise((resolve, reject) => {
+        const transaction = database.transaction("outbox", "readwrite");
+        transaction.objectStore("outbox").put({
+          ...operation,
+          attempts: (operation.attempts || 0) + 1,
+          status: blocked ? "blocked" : "pending",
+          lastError: message,
+        });
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error);
+      });
+      break;
+    }
+
+    if (synced > 0) {
+      const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of clients) client.postMessage({ type: "XSTORE_OFFLINE_QUEUE_SYNCED", synced });
+    }
+    return synced;
+  } finally {
+    database.close();
+  }
+}
+
+self.addEventListener("sync", (event) => {
+  if (event.tag === "xstore-offline-sync") {
+    event.waitUntil(syncOfflineOperations());
+  }
 });
