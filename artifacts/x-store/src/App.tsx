@@ -976,10 +976,20 @@ function AppShell({ children, user, refetch }: { children: ReactNode; user: Sess
       }
     };
     const onQueueChanged = () => { void refreshSummary(); };
+    const onServiceWorkerMessage = (event: MessageEvent) => {
+      if (event.data?.type !== 'XSTORE_OFFLINE_QUEUE_SYNCED') return;
+      void refreshSummary();
+      void Promise.all([
+        qc.invalidateQueries({ queryKey: getListXStoreProductsQueryKey() }),
+        qc.invalidateQueries({ queryKey: getListXStoreSalesQueryKey() }),
+        qc.invalidateQueries({ queryKey: getListXStoreHeldSalesQueryKey() }),
+      ]);
+    };
     window.addEventListener('online', syncPendingOperations);
     window.addEventListener('xstore:offline-queue-added', syncPendingOperations);
     window.addEventListener('xstore:offline-queue-updated', onQueueChanged);
     window.addEventListener('xstore:offline-queue-synced', onQueueChanged);
+    navigator.serviceWorker?.addEventListener('message', onServiceWorkerMessage);
     void syncPendingOperations();
     return () => {
       active = false;
@@ -987,6 +997,7 @@ function AppShell({ children, user, refetch }: { children: ReactNode; user: Sess
       window.removeEventListener('xstore:offline-queue-added', syncPendingOperations);
       window.removeEventListener('xstore:offline-queue-updated', onQueueChanged);
       window.removeEventListener('xstore:offline-queue-synced', onQueueChanged);
+      navigator.serviceWorker?.removeEventListener('message', onServiceWorkerMessage);
     };
   }, [user.id, qc]);
   const [loggingOut, setLoggingOut] = useState(false);
