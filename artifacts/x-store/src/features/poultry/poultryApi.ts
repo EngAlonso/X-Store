@@ -342,7 +342,7 @@ export const poultryApi = {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         const customers = await poultryApi.listCustomers();
         const customer = customers.find(row => row.id === customerId);
-        if (customer) {
+        if (customer && customer.totalSales === 0 && customer.totalPaid === 0 && customer.balance === 0) {
           const emptyStatement: PoultryStatement = { customer, from, to, openingBalance: 0, summary: { totalKg: 0, sales: 0, paid: 0, remaining: 0 }, rows: [] };
           const statementUrl = '/api/xstore/poultry/customers/' + encodeURIComponent(customerId) + '/statement?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to);
           await cacheXStoreApiResponse(statementUrl, emptyStatement);
