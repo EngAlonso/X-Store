@@ -227,18 +227,29 @@ async function queuePoultryFarmEntry(input: { productName: string; quantityKg: n
   const result = { id, productName, quantityKg, unitCost, note, createdAt };
   await queueXStoreOfflineOperation('/api/xstore/poultry/farm/entries', { ...input, productName, quantityKg, unitCost, note }, id);
   const totalCost = roundMoney(quantityKg * unitCost);
-  await updateCachedXStoreApiResponses('/api/xstore/poultry/farm/summary', value => {
+  await updateCachedXStoreApiResponses('/api/xstore/poultry/farm/summary', (value, url = '') => {
     if (!value || typeof value !== 'object' || !('stock' in value) || !('summary' in value) || !('movements' in value)) return value;
     const farm = value as PoultryFarmSummary;
     const existing = farm.stock.find(row => row.productName.toLocaleLowerCase() === productName.toLocaleLowerCase());
     const stock = existing
       ? farm.stock.map(row => row.productName === existing.productName ? { ...row, quantityKg: roundMoney(row.quantityKg + quantityKg), costValue: roundMoney(row.costValue + totalCost) } : row)
       : [...farm.stock, { productName, quantityKg, costValue: totalCost }];
+    const params = new URL(url, 'https://x-store.local').searchParams;
+    const from = params.get('from') || '';
+    const to = params.get('to') || '';
+    const entryDate = createdAt.slice(0, 10);
+    const inPeriod = (!from || entryDate >= from) && (!to || entryDate <= to);
     return {
       ...farm,
       stock,
-      summary: { ...farm.summary, currentKg: roundMoney(farm.summary.currentKg + quantityKg), currentCostValue: roundMoney(farm.summary.currentCostValue + totalCost), periodInKg: roundMoney(farm.summary.periodInKg + quantityKg), periodInCost: roundMoney(farm.summary.periodInCost + totalCost) },
-      movements: [{ id, type: 'in' as const, productName, quantityKg, unitCost, totalCost, note, invoiceId: null, createdAt }, ...farm.movements],
+      summary: {
+        ...farm.summary,
+        currentKg: roundMoney(farm.summary.currentKg + quantityKg),
+        currentCostValue: roundMoney(farm.summary.currentCostValue + totalCost),
+        periodInKg: inPeriod ? roundMoney(farm.summary.periodInKg + quantityKg) : farm.summary.periodInKg,
+        periodInCost: inPeriod ? roundMoney(farm.summary.periodInCost + totalCost) : farm.summary.periodInCost,
+      },
+      movements: inPeriod ? [{ id, type: 'in' as const, productName, quantityKg, unitCost, totalCost, note, invoiceId: null, createdAt }, ...farm.movements] : farm.movements,
     };
   });
   return result;
