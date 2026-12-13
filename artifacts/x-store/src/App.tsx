@@ -867,14 +867,18 @@ function AppShell({ children, user, refetch }: { children: ReactNode; user: Sess
   const isPoultryStore = user.storeType === 'poultry';
   const [location, setLocation] = useLocation(); const [open,setOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine);
+  const [isUsingCachedData, setIsUsingCachedData] = useState(false);
   useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
+    const handleOnline = () => { setIsOnline(true); setIsUsingCachedData(false); };
     const handleOffline = () => setIsOnline(false);
+    const handleCachedFallback = () => setIsUsingCachedData(true);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('xstore:offline-fallback', handleCachedFallback);
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('xstore:offline-fallback', handleCachedFallback);
     };
   }, []);
   const displayScaleKey = `xstore-display-scale:${user.id}`;
@@ -1112,10 +1116,12 @@ function AppShell({ children, user, refetch }: { children: ReactNode; user: Sess
                 {(!isPoultryStore || canSeePoultryNotifications) && <span className="top-avatar">{user.name.slice(0,1)}</span>}
               </div>
             </header>
-            {(!isOnline || offlineQueueSummary.pending > 0 || offlineQueueSummary.blocked > 0 || syncingOfflineQueue) && <div role="status" aria-live="polite" style={{ margin: '12px 20px 0', padding: '10px 14px', border: '1px solid #d8a44b', borderRadius: 10, background: '#fff8e8', color: '#79520b', fontWeight: 700, fontSize: 13 }}>
+            {(!isOnline || isUsingCachedData || offlineQueueSummary.pending > 0 || offlineQueueSummary.blocked > 0 || syncingOfflineQueue) && <div role="status" aria-live="polite" style={{ margin: '12px 20px 0', padding: '10px 14px', border: '1px solid #d8a44b', borderRadius: 10, background: '#fff8e8', color: '#79520b', fontWeight: 700, fontSize: 13 }}>
               {!isOnline
                 ? 'الاتصال بالإنترنت مقطوع — يتم عرض آخر بيانات محفوظة على هذا الجهاز.'
-                : syncingOfflineQueue
+                : isUsingCachedData
+                  ? 'تعذر الوصول إلى بيانات السيرفر — يتم عرض آخر بيانات محفوظة على هذا الجهاز.'
+                  : syncingOfflineQueue
                   ? 'جارٍ مزامنة العمليات المحفوظة على هذا الجهاز…'
                   : offlineQueueSummary.blocked > 0
                     ? 'توجد ' + offlineQueueSummary.blocked + ' عملية تحتاج مراجعة قبل المزامنة.'
