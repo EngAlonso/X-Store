@@ -202,14 +202,17 @@ async function deleteOutboxOperation(id: string): Promise<void> {
   });
 }
 
-export async function queueXStoreOfflineOperation(url: string, body: unknown): Promise<string> {
+export async function queueXStoreOfflineOperation(url: string, body: unknown, operationId?: string): Promise<string> {
   if (!isQueueableXStoreUrl(url)) throw new Error("هذه العملية غير مفعّلة للحفظ دون اتصال.");
   const userId = await readActiveUserId();
   if (!userId) throw new Error("افتح النظام بالإنترنت مرة واحدة قبل استخدامه دون اتصال.");
-  if (typeof crypto === "undefined" || typeof crypto.randomUUID !== "function") {
+  if (!operationId && (typeof crypto === "undefined" || typeof crypto.randomUUID !== "function")) {
     throw new Error("هذا المتصفح لا يدعم إنشاء معرّفات آمنة للعمليات.");
   }
-  const id = crypto.randomUUID();
+  const id = operationId || crypto.randomUUID();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+    throw new Error("معرّف العملية غير صالح.");
+  }
   await writeOutboxOperation({
     id,
     userId,
