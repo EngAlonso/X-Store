@@ -96,9 +96,12 @@ async function poultryRequest<T>(path: string, init?: RequestInit): Promise<T> {
   if (init?.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const url = '/api/xstore/poultry' + path;
   const method = (init?.method || 'GET').toUpperCase();
-  if (
+  const offlineCapableWrite =
     method === 'POST' &&
-    (url === '/api/xstore/poultry/customers' || /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(url)) &&
+      (url === '/api/xstore/poultry/customers' || /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(url)) ||
+    method === 'PATCH' && /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+$/i.test(url);
+  if (
+    offlineCapableWrite &&
     !headers.has('Idempotency-Key') &&
     typeof crypto !== 'undefined' &&
     typeof crypto.randomUUID === 'function'
@@ -238,6 +241,28 @@ async function queuePoultryCustomer(input: PoultryCustomerInput, operationId?: s
   return customer;
 }
 
+async function queuePoultryCustomerUpdate(customerId: string, input: PoultryCustomerInput, operationId?: string): Promise<PoultryCustomerRecord> {
+  const id = operationId || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : '');
+  if (!id) throw new Error('هذا المتصفح لا يدعم إنشاء معرّفات آمنة للعمليات.');
+  const customer: PoultryCustomerRecord = {
+    id: customerId,
+    name: input.name.trim(),
+    phone: input.phone?.trim() || '',
+    shopName: input.shopName?.trim() || null,
+    shopAddress: input.shopAddress?.trim() || null,
+    updatedAt: new Date().toISOString(),
+  };
+  await queueXStoreOfflineOperation('/api/xstore/poultry/customers/' + encodeURIComponent(customerId), input, id, 'PATCH');
+  await updateCachedXStoreApiResponses('/api/xstore/poultry/customers?', value =>
+    Array.isArray(value) ? (value as PoultryCustomer[]).map(row => row.id === customerId ? { ...row, ...customer } : row) : value,
+  );
+  await updateCachedXStoreApiResponses('/api/xstore/poultry/customers/' + encodeURIComponent(customerId) + '/statement?', value => {
+    if (!value || typeof value !== 'object' || !('customer' in value)) return value;
+    return { ...value, customer: { ...(value as PoultryStatement).customer, ...customer } };
+  });
+  return customer;
+}
+
 async function queuePoultryPayment(customerId: string, amount: number, note?: string, operationId?: string): Promise<PoultryPaymentResult> {
   const action = note === undefined ? 'payments' : 'manual-debt';
   const path = '/customers/' + encodeURIComponent(customerId) + '/' + action;
@@ -295,8 +320,20 @@ export const poultryApi = {
       throw error;
     }
   },
-  updateCustomer(customerId: string, input: PoultryCustomerInput) {
-    return poultryRequest<PoultryCustomerRecord>('/customers/' + encodeURIComponent(customerId), { method: 'PATCH', body: JSON.stringify(input) });
+  async updateCustomer(customerId: string, input: PoultryCustomerInput) {
+    const path = '/customers/' + encodeURIComponent(customerId);
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return queuePoultryCustomerUpdate(customerId, input);
+    const operationId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : undefined;
+    try {
+      return await poultryRequest<PoultryCustomerRecord>(path, {
+        method: 'PATCH',
+        ...(operationId ? { headers: { 'Idempotency-Key': operationId } } : {}),
+        body: JSON.stringify(input),
+      });
+    } catch (error) {
+      if (shouldQueuePoultryWrite(error)) return queuePoultryCustomerUpdate(customerId, input, requestOperationId(error) || operationId);
+      throw error;
+    }
   },
   async getStatement(customerId: string, from: string, to: string) {
     try {
