@@ -972,12 +972,14 @@ function AppShell({ children, user, refetch }: { children: ReactNode; user: Sess
     };
     const onQueueChanged = () => { void refreshSummary(); };
     window.addEventListener('online', syncPendingOperations);
+    window.addEventListener('xstore:offline-queue-added', syncPendingOperations);
     window.addEventListener('xstore:offline-queue-updated', onQueueChanged);
     window.addEventListener('xstore:offline-queue-synced', onQueueChanged);
     void syncPendingOperations();
     return () => {
       active = false;
       window.removeEventListener('online', syncPendingOperations);
+      window.removeEventListener('xstore:offline-queue-added', syncPendingOperations);
       window.removeEventListener('xstore:offline-queue-updated', onQueueChanged);
       window.removeEventListener('xstore:offline-queue-synced', onQueueChanged);
     };
