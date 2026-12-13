@@ -2860,6 +2860,7 @@ function PosPage() {
   const [exchangeReplacementProductId,setExchangeReplacementProductId]=useState(''),[exchangeReplacementQuantity,setExchangeReplacementQuantity]=useState(1);
   const [exchangeAmountReceived,setExchangeAmountReceived]=useState('');
   const [savingOfflineSale,setSavingOfflineSale]=useState(false);
+  const offlineSaleSavingRef=useRef(false);
   const [exchangePayment,setExchangePayment]=useState<'cash'|'card'|'wallet'>('cash');
   const [exchangePaymentError,setExchangePaymentError]=useState('');
   const exchangeInvoiceItems=useGetXStoreSaleInvoiceItems(exchangeLoadedInvoiceNo,{query:{queryKey:getGetXStoreSaleInvoiceItemsQueryKey(exchangeLoadedInvoiceNo),enabled:Boolean(exchangeLoadedInvoiceNo)}});
@@ -2994,7 +2995,8 @@ function PosPage() {
      if(!cartLines.length||customerPhoneInvalid||cashAmountInvalid||transferSenderInvalid)return;
      const payload={invoiceNo:invoiceReference,saleType,items:cartLines.map(p=>({productId:p.id,quantity:p.count})),discountAmount:disc,paymentMethod:payment,amountReceived:payment==='cash'?roundMoney(cashAmount):total,transferSender:payment==='wallet'||payment==='instapay'?transferSender.trim():null,customerName:customerName.trim()||null,customerPhone:invoicePhone.trim()||null,tableNumber:isRestaurantStore?tableNumber.trim()||null:null,orderType:isRestaurantStore?orderType:null};
      const saveLocally = async (operationId?: string) => {
-       if (savingOfflineSale) return;
+       if (offlineSaleSavingRef.current) return;
+       offlineSaleSavingRef.current = true;
        setSavingOfflineSale(true);
        try {
          const queuedOperationId=await queueXStoreOfflineOperation('/api/xstore/sales',payload,operationId);
@@ -3026,6 +3028,7 @@ function PosPage() {
        } catch(error) {
          setNotice(error instanceof Error?error.message:'تعذر حفظ الفاتورة على هذا الجهاز.');
        } finally {
+         offlineSaleSavingRef.current = false;
          setSavingOfflineSale(false);
        }
      };
