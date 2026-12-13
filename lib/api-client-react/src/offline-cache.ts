@@ -360,7 +360,10 @@ export async function updateCachedXStoreApiResponses(
       const cursor = request.result;
       if (!cursor) return;
       const record = cursor.value as CacheRecord;
-      if (record.userId === userId && record.key.startsWith(keyPrefix)) {
+      const matchesKey = urlPrefix.endsWith("?") || urlPrefix.endsWith("/")
+        ? record.key.startsWith(keyPrefix)
+        : record.key === keyPrefix || record.key.startsWith(keyPrefix + "?");
+      if (record.userId === userId && matchesKey) {
         cursor.update({ ...record, cachedAt: Date.now(), value: update(record.value) });
       }
       cursor.continue();
