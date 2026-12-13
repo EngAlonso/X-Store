@@ -197,6 +197,7 @@ export type XStoreOfflineOperation = {
 
 function methodQueueablePath(path: string): boolean {
   return path === "/api/xstore/sales" ||
+    path === "/api/xstore/poultry/farm/entries" ||
     path === "/api/xstore/poultry/customers" ||
     /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/?$/i.test(path) ||
     /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(path);
