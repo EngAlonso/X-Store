@@ -483,14 +483,24 @@ router.post("/xstore/poultry/customers/:customerId/manual-debt", async (req, res
   const user = getXStoreUser(res);
   if (!user.tenantId || !hasRole(user, ["tenant_admin", "cashier", "accountant", "customer_management"])) { res.status(403).json({ error: "ليس لديك صلاحية إضافة مديونية يدوية." }); return; }
   if (!(await ensurePoultryTenantAccess(user, res))) return;
+  const operationId = req.get("Idempotency-Key")?.trim() || null;
+  if (operationId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId)) { res.status(400).json({ error: "معرّف العملية غير صالح." }); return; }
   const [customer] = await db.select().from(xstoreCustomers).where(and(eq(xstoreCustomers.id, req.params.customerId), eq(xstoreCustomers.tenantId, user.tenantId))).limit(1);
   if (!customer) { res.status(404).json({ error: "العميل غير موجود." }); return; }
+  if (operationId) {
+    const [existing] = await db.select().from(xstorePoultryPayments).where(eq(xstorePoultryPayments.id, operationId)).limit(1);
+    if (existing) {
+      if (existing.tenantId !== user.tenantId || existing.customerId !== customer.id || existing.cashierUserId !== user.id || toNumber(existing.amount) >= 0) { res.status(409).json({ error: "معرّف العملية مستخدم في عملية أخرى." }); return; }
+      res.status(200).json({ id: existing.id, amount: Math.abs(roundMoney(toNumber(existing.amount))), createdAt: iso(existing.createdAt), collectorName: user.name });
+      return;
+    }
+  }
   const amount = Number(req.body?.amount);
   const note = typeof req.body?.note === "string" ? req.body.note.trim() : "";
   if (!Number.isFinite(amount) || amount <= 0) { res.status(400).json({ error: "أدخل مبلغ مديونية صحيح أكبر من صفر." }); return; }
   if (!note) { res.status(400).json({ error: "اكتب ملاحظة المديونية قبل الحفظ." }); return; }
   const debtAmount = roundMoney(amount);
-  const [payment] = await db.insert(xstorePoultryPayments).values({ tenantId:user.tenantId, customerId:customer.id, cashierUserId:user.id, amount:String(-debtAmount), note:"مديونية يدوية: " + note }).returning();
+  const [payment] = await db.insert(xstorePoultryPayments).values({ ...(operationId ? { id: operationId } : {}), tenantId:user.tenantId, customerId:customer.id, cashierUserId:user.id, amount:String(-debtAmount), note:"مديونية يدوية: " + note }).returning();
   if (!payment) { res.status(500).json({ error: "تعذر تسجيل المديونية اليدوية." }); return; }
   await audit(user, "poultry.manual_debt_added", user.tenantId, "poultry_payment", payment.id, "تم إضافة مديونية يدوية بقيمة " + debtAmount + " للعميل " + customer.name + " — " + note);
   res.status(201).json({ id:payment.id, amount:debtAmount, createdAt:iso(payment.createdAt), collectorName:user.name });
