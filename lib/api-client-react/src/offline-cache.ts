@@ -39,7 +39,7 @@ function openDatabase(): Promise<IDBDatabase | null> {
       resolve(request.result);
     };
     request.onerror = () => resolve(null);
-    request.onblocked = () => resolve(null);
+    request.onblocked = () => undefined;
   });
 
   return databasePromise;
