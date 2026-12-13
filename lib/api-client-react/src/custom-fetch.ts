@@ -18,7 +18,9 @@ function notifyOfflineFallback(): void {
 
 function isXStoreApiRequest(url: string): boolean {
   try {
-    const path = new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost").pathname;
+    const parsed = new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost");
+    if (typeof location !== "undefined" && parsed.origin !== location.origin) return false;
+    const path = parsed.pathname;
     if (path === "/api/xstore/session") return true;
     if (!path.startsWith("/api/xstore/")) return false;
     const excluded = [
@@ -40,7 +42,9 @@ function isXStoreApiRequest(url: string): boolean {
 
 function isQueueableXStoreMutation(url: string): boolean {
   try {
-    const path = new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost").pathname;
+    const parsed = new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost");
+    if (typeof location !== "undefined" && parsed.origin !== location.origin) return false;
+    const path = parsed.pathname;
     return path === "/api/xstore/sales" ||
       /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(path);
   } catch {
