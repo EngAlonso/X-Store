@@ -213,6 +213,24 @@ async function queuePoultryInvoice(customerId: string, input: PoultryInvoiceInpu
       rows: [...(paymentRow ? [paymentRow] : []), invoiceRow, ...statement.rows],
     };
   });
+  await updateCachedXStoreApiResponses('/api/xstore/poultry/farm/summary', value => {
+    if (!value || typeof value !== 'object' || !('stock' in value) || !('summary' in value)) return value;
+    const farm = value as PoultryFarmSummary;
+    const totalPendingKg = roundMoney(input.items.reduce((sum, item) => sum + item.quantityKg, 0));
+    const stock = farm.stock.map(row => {
+      const pendingForProduct = input.items
+        .filter(item => item.productName.trim().toLocaleLowerCase() === row.productName.toLocaleLowerCase())
+        .reduce((sum, item) => sum + item.quantityKg, 0);
+      return pendingForProduct > 0
+        ? { ...row, pendingOfflineKg: roundMoney((row.pendingOfflineKg || 0) + pendingForProduct) }
+        : row;
+    });
+    return {
+      ...farm,
+      stock,
+      summary: { ...farm.summary, pendingOfflineKg: roundMoney((farm.summary.pendingOfflineKg || 0) + totalPendingKg) },
+    };
+  });
   return result;
 }
 
