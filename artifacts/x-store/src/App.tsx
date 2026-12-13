@@ -65,7 +65,11 @@ import PublicRestaurantMenu from '@/pages/public-restaurant-menu';
 import type { OfflineActivationRequest } from './offline/licensing';
 import { isOfflineHardwareFingerprint, type OfflineLicensePlan } from './offline/model';
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { networkMode: 'always' },
+  },
+});
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
 const PoultryFeatureCustomersPage = lazy(() => import('@/features/poultry/PoultryPages').then(module => ({ default: module.PoultryCustomersPage })));
 const PoultryFeatureCustomerAccountPage = lazy(() => import('@/features/poultry/PoultryPages').then(module => ({ default: module.PoultryCustomerAccountPage })));
