@@ -18,7 +18,7 @@ import {
   useListXStoreAuditLogs, useListXStoreHeldSales, useListXStoreProducts, useListXStoreSales,
   useGetXStoreProfitLossReport, useListXStoreSubscriptionPayments, useListXStoreTeam, useListXStoreTenants, useReleaseXStoreHeldSale, useUpdateXStoreProduct,
   useUpdateXStoreTenant, useUpdateXStoreTenantCredentials, useUpdateXStoreContactSettings, useUpdateXStoreStoreSettings, useCheckoutXStoreSale,
-  getXStoreOfflineQueueSummary, flushXStoreOfflineQueue, queueXStoreOfflineOperation,
+  getXStoreOfflineQueueSummary, flushXStoreOfflineQueue, queueXStoreOfflineOperation, retryBlockedXStoreOfflineQueue,
   cacheXStoreApiResponse, getCachedXStoreApiResponse, updateCachedXStoreApiResponses,
 } from '@workspace/api-client-react';
 import type { AuthStatus, HeldSale, Product, Tenant, Sale, SaleInvoiceItem, SessionUser, TeamMember, TeamPermission } from '@workspace/api-client-react';
@@ -1126,6 +1126,11 @@ function AppShell({ children, user, refetch }: { children: ReactNode; user: Sess
                   : offlineQueueSummary.blocked > 0
                     ? 'توجد ' + offlineQueueSummary.blocked + ' عملية تحتاج مراجعة قبل المزامنة.'
                     : 'توجد ' + offlineQueueSummary.pending + ' عملية محفوظة على الجهاز وتنتظر المزامنة.'}
+              {offlineQueueSummary.blocked > 0 && isOnline && <button type="button" onClick={async () => {
+                await retryBlockedXStoreOfflineQueue();
+                const result = await flushXStoreOfflineQueue();
+                setOfflineQueueSummary({ pending: result.pending, blocked: result.blocked });
+              }} style={{ marginInlineStart: 10, padding: '5px 10px', borderRadius: 7, border: '1px solid currentColor', background: 'transparent', color: 'inherit', fontWeight: 800, cursor: 'pointer' }}>إعادة المحاولة</button>}
             </div>}
             <main className="main-content">{children}</main>
           </div>
