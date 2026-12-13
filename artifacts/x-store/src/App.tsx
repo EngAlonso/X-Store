@@ -994,6 +994,7 @@ function AppShell({ children, user, refetch }: { children: ReactNode; user: Sess
       ]);
     };
     window.addEventListener('online', syncPendingOperations);
+    window.addEventListener('focus', syncPendingOperations);
     window.addEventListener('xstore:offline-queue-added', syncPendingOperations);
     window.addEventListener('xstore:offline-queue-updated', onQueueChanged);
     window.addEventListener('xstore:offline-queue-synced', onQueueChanged);
@@ -1002,6 +1003,7 @@ function AppShell({ children, user, refetch }: { children: ReactNode; user: Sess
     return () => {
       active = false;
       window.removeEventListener('online', syncPendingOperations);
+      window.removeEventListener('focus', syncPendingOperations);
       window.removeEventListener('xstore:offline-queue-added', syncPendingOperations);
       window.removeEventListener('xstore:offline-queue-updated', onQueueChanged);
       window.removeEventListener('xstore:offline-queue-synced', onQueueChanged);
