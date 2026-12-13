@@ -8,12 +8,31 @@ const APP_SHELL = [
   "/pwa-icon-512.png",
 ];
 
+async function precacheAppShell() {
+  const cache = await caches.open(CACHE_NAME);
+  await cache.addAll(APP_SHELL);
+  try {
+    const response = await fetch("/");
+    if (!response.ok) return;
+    const html = await response.text();
+    await cache.put("/", new Response(html, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    }));
+    const assetPaths = [...html.matchAll(/(?:src|href)=["']([^"']+\\.(?:js|css)(?:\\?[^"']*)?)["']/gi)]
+      .map(match => match[1])
+      .filter(path => path.startsWith("/") || path.startsWith(self.location.origin));
+    await Promise.all(assetPaths.map(async path => {
+      try { await cache.add(new URL(path, self.location.origin).href); } catch { /* optional build asset */ }
+    }));
+  } catch {
+    // Keep the shell cache even if build-asset discovery is unavailable.
+  }
+}
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
-      .then(() => self.skipWaiting()),
-  );
+  event.waitUntil(precacheAppShell().then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
