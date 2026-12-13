@@ -271,7 +271,7 @@ export async function flushXStoreOfflineQueue(): Promise<{ synced: number; pendi
 
       const payload = await response.json().catch(() => ({})) as { error?: unknown };
       const message = typeof payload.error === "string" ? payload.error : "تعذرت مزامنة العملية.";
-      const blocked = response.status >= 400 && response.status < 500;
+      const blocked = response.status >= 400 && response.status < 500 && response.status !== 401;
       await writeOutboxOperation({
         ...operation,
         attempts: operation.attempts + 1,
@@ -325,4 +325,18 @@ export async function updateCachedXStoreApiResponses(
     transaction.onerror = () => resolve();
     transaction.onabort = () => resolve();
   });
+}
+
+
+export async function retryBlockedXStoreOfflineQueue(): Promise<void> {
+  const userId = await readActiveUserId();
+  if (!userId) return;
+  const operations = (await readAllOutbox()).filter(operation => operation.userId === userId && operation.status === "blocked");
+  for (const operation of operations) {
+    await writeOutboxOperation({ ...operation, status: "pending", lastError: null });
+  }
+  if (operations.length > 0 && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("xstore:offline-queue-added"));
+    window.dispatchEvent(new CustomEvent("xstore:offline-queue-updated"));
+  }
 }
