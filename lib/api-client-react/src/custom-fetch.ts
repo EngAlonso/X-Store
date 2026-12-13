@@ -392,11 +392,15 @@ export async function customFetch<T = unknown>(
 
   if (!response.ok) {
     const errorData = await parseErrorBody(response, method);
+    if (method === "GET" && response.status >= 500 && isXStoreApiRequest(requestInfo.url)) {
+      const cached = await getCachedXStoreApiResponse<T>(requestInfo.url);
+      if (cached !== null) return cached;
+    }
     throw new ApiError(response, errorData, requestInfo);
   }
 
   const result = await parseSuccessBody(response, responseType, requestInfo);
-  if (method === "GET" && isXStoreApiRequest(requestInfo.url) && responseType !== "blob") {
+  if (method === "GET" && isXStoreApiRequest(requestInfo.url) && isJsonMediaType(getMediaType(response.headers))) {
     await cacheXStoreApiResponse(requestInfo.url, result, isXStoreSessionRequest(requestInfo.url));
   }
   if (method === "POST" && /\/api\/xstore\/auth\/logout\/?(?:\?.*)?$/.test(requestInfo.url)) {
