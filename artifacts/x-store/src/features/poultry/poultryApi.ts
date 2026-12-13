@@ -116,7 +116,10 @@ async function poultryRequest<T>(path: string, init?: RequestInit): Promise<T> {
     if (idempotencyKey && error && typeof error === 'object') Object.assign(error, { idempotencyKey });
     if (!init?.method || init.method.toUpperCase() === 'GET') {
       const cached = await getCachedXStoreApiResponse<T>(url);
-      if (cached !== null) return cached;
+      if (cached !== null) {
+        if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('xstore:offline-fallback'));
+        return cached;
+      }
     }
     throw error;
   }
@@ -124,7 +127,10 @@ async function poultryRequest<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     if ((!init?.method || init.method.toUpperCase() === 'GET') && response.status >= 500) {
       const cached = await getCachedXStoreApiResponse<T>(url);
-      if (cached !== null) return cached;
+      if (cached !== null) {
+        if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('xstore:offline-fallback'));
+        return cached;
+      }
     }
     const message = payload && typeof payload.error === 'string' ? payload.error : 'تعذر تنفيذ العملية.';
     const requestError = new Error(message) as Error & { status?: number; idempotencyKey?: string };
