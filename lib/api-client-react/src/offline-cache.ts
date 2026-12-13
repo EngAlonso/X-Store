@@ -114,7 +114,7 @@ export async function getCachedXStoreApiResponse<T>(url: string): Promise<T | nu
   const userId = await readActiveUserId();
   if (!userId) return null;
   const record = await readRecord(cacheKey(userId, url));
-  if (!record || record.userId !== userId || !record.value) return null;
+  if (!record || record.userId !== userId || record.value === undefined) return null;
   if (Date.now() - record.cachedAt > SESSION_TTL_MS) return null;
   return record.value as T;
 }
