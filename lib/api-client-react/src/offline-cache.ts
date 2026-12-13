@@ -6,9 +6,10 @@ type CacheRecord = {
 };
 
 const DB_NAME = "xstore-online-offline";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const CACHE_STORE = "api-cache";
 const META_STORE = "meta";
+const OUTBOX_STORE = "outbox";
 const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
 let databasePromise: Promise<IDBDatabase | null> | null = null;
@@ -26,6 +27,9 @@ function openDatabase(): Promise<IDBDatabase | null> {
       }
       if (!database.objectStoreNames.contains(META_STORE)) {
         database.createObjectStore(META_STORE, { keyPath: "key" });
+      }
+      if (!database.objectStoreNames.contains(OUTBOX_STORE)) {
+        database.createObjectStore(OUTBOX_STORE, { keyPath: "id" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -139,4 +143,153 @@ export async function clearCachedXStoreSession(): Promise<void> {
     transaction.onerror = () => resolve();
     transaction.onabort = () => resolve();
   });
+}
+
+
+export type XStoreOfflineOperation = {
+  id: string;
+  userId: string;
+  url: string;
+  method: "POST";
+  body: string;
+  createdAt: number;
+  attempts: number;
+  status: "pending" | "blocked";
+  lastError: string | null;
+};
+
+function isQueueableXStoreUrl(url: string): boolean {
+  try {
+    const path = new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost").pathname;
+    return path === "/api/xstore/sales" ||
+      /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(path);
+  } catch {
+    return false;
+  }
+}
+
+async function readAllOutbox(): Promise<XStoreOfflineOperation[]> {
+  const database = await openDatabase();
+  if (!database) return [];
+  return new Promise((resolve) => {
+    const request = database.transaction(OUTBOX_STORE, "readonly").objectStore(OUTBOX_STORE).getAll();
+    request.onsuccess = () => resolve((request.result as XStoreOfflineOperation[] | undefined) ?? []);
+    request.onerror = () => resolve([]);
+  });
+}
+
+async function writeOutboxOperation(operation: XStoreOfflineOperation): Promise<void> {
+  const database = await openDatabase();
+  if (!database) throw new Error("التخزين المحلي غير متاح على هذا الجهاز.");
+  await new Promise<void>((resolve, reject) => {
+    const transaction = database.transaction(OUTBOX_STORE, "readwrite");
+    transaction.objectStore(OUTBOX_STORE).put(operation);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error("تعذر حفظ العملية محليًا."));
+    transaction.onabort = () => reject(transaction.error ?? new Error("تم إلغاء حفظ العملية محليًا."));
+  });
+}
+
+async function deleteOutboxOperation(id: string): Promise<void> {
+  const database = await openDatabase();
+  if (!database) return;
+  await new Promise<void>((resolve) => {
+    const transaction = database.transaction(OUTBOX_STORE, "readwrite");
+    transaction.objectStore(OUTBOX_STORE).delete(id);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => resolve();
+    transaction.onabort = () => resolve();
+  });
+}
+
+export async function queueXStoreOfflineOperation(url: string, body: unknown): Promise<string> {
+  if (!isQueueableXStoreUrl(url)) throw new Error("هذه العملية غير مفعّلة للحفظ دون اتصال.");
+  const userId = await readActiveUserId();
+  if (!userId) throw new Error("افتح النظام بالإنترنت مرة واحدة قبل استخدامه دون اتصال.");
+  if (typeof crypto === "undefined" || typeof crypto.randomUUID !== "function") {
+    throw new Error("هذا المتصفح لا يدعم إنشاء معرّفات آمنة للعمليات.");
+  }
+  const id = crypto.randomUUID();
+  await writeOutboxOperation({
+    id,
+    userId,
+    url,
+    method: "POST",
+    body: JSON.stringify(body),
+    createdAt: Date.now(),
+    attempts: 0,
+    status: "pending",
+    lastError: null,
+  });
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("xstore:offline-queue-updated"));
+  }
+  return id;
+}
+
+export async function getXStoreOfflineQueueSummary(): Promise<{ pending: number; blocked: number }> {
+  const userId = await readActiveUserId();
+  if (!userId) return { pending: 0, blocked: 0 };
+  const operations = (await readAllOutbox()).filter((operation) => operation.userId === userId);
+  return {
+    pending: operations.filter((operation) => operation.status === "pending").length,
+    blocked: operations.filter((operation) => operation.status === "blocked").length,
+  };
+}
+
+export async function flushXStoreOfflineQueue(): Promise<{ synced: number; pending: number; blocked: number }> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return getXStoreOfflineQueueSummary().then((summary) => ({ synced: 0, ...summary }));
+  }
+  const userId = await readActiveUserId();
+  if (!userId) return { synced: 0, pending: 0, blocked: 0 };
+  const operations = (await readAllOutbox())
+    .filter((operation) => operation.userId === userId && operation.status === "pending")
+    .sort((left, right) => left.createdAt - right.createdAt);
+  let synced = 0;
+
+  for (const operation of operations) {
+    try {
+      const response = await fetch(operation.url, {
+        method: operation.method,
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": operation.id,
+        },
+        body: operation.body,
+      });
+      if (response.ok) {
+        await deleteOutboxOperation(operation.id);
+        synced += 1;
+        continue;
+      }
+
+      const payload = await response.json().catch(() => ({})) as { error?: unknown };
+      const message = typeof payload.error === "string" ? payload.error : "تعذرت مزامنة العملية.";
+      const blocked = response.status >= 400 && response.status < 500;
+      await writeOutboxOperation({
+        ...operation,
+        attempts: operation.attempts + 1,
+        status: blocked ? "blocked" : "pending",
+        lastError: message,
+      });
+      if (response.status === 401 || response.status === 403 || response.status >= 500) break;
+    } catch {
+      await writeOutboxOperation({
+        ...operation,
+        attempts: operation.attempts + 1,
+        status: "pending",
+        lastError: "انقطع الاتصال أثناء المزامنة.",
+      });
+      break;
+    }
+  }
+
+  const summary = await getXStoreOfflineQueueSummary();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("xstore:offline-queue-updated"));
+    if (synced > 0) window.dispatchEvent(new CustomEvent("xstore:offline-queue-synced", { detail: { synced } }));
+  }
+  return { synced, ...summary };
 }
