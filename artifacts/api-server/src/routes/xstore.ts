@@ -3419,6 +3419,8 @@ router.post("/xstore/sales", async (req, res): Promise<void> => {
         ));
         return;
       }
+      res.status(409).json({ error: "The invoice number or offline operation ID is already in use." });
+      return;
     }
     throw error;
   }
