@@ -18,6 +18,7 @@ import {
   useListXStoreAuditLogs, useListXStoreHeldSales, useListXStoreProducts, useListXStoreSales,
   useGetXStoreProfitLossReport, useListXStoreSubscriptionPayments, useListXStoreTeam, useListXStoreTenants, useReleaseXStoreHeldSale, useUpdateXStoreProduct,
   useUpdateXStoreTenant, useUpdateXStoreTenantCredentials, useUpdateXStoreContactSettings, useUpdateXStoreStoreSettings, useCheckoutXStoreSale,
+  getXStoreOfflineQueueSummary, flushXStoreOfflineQueue,
 } from '@workspace/api-client-react';
 import type { AuthStatus, HeldSale, Product, Tenant, Sale, SaleInvoiceItem, SessionUser, TeamMember, TeamPermission } from '@workspace/api-client-react';
 import { Route, Switch, Redirect, Link, useLocation, Router as WouterRouter } from 'wouter';
@@ -940,6 +941,47 @@ function AppShell({ children, user, refetch }: { children: ReactNode; user: Sess
   const canSeePoultryNotifications = isPoultryStore && user.role === 'tenant_admin';
   const poultryNotifications = usePoultryNotifications(canSeePoultryNotifications, user.id);
   const qc=useQueryClient();
+  const [offlineQueueSummary, setOfflineQueueSummary] = useState({ pending: 0, blocked: 0 });
+  const [syncingOfflineQueue, setSyncingOfflineQueue] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const refreshSummary = async () => {
+      const summary = await getXStoreOfflineQueueSummary();
+      if (active) setOfflineQueueSummary(summary);
+    };
+    const syncPendingOperations = async () => {
+      if (!navigator.onLine) {
+        await refreshSummary();
+        return;
+      }
+      setSyncingOfflineQueue(true);
+      try {
+        const result = await flushXStoreOfflineQueue();
+        if (!active) return;
+        setOfflineQueueSummary({ pending: result.pending, blocked: result.blocked });
+        if (result.synced > 0) {
+          await Promise.all([
+            qc.invalidateQueries({ queryKey: getListXStoreProductsQueryKey() }),
+            qc.invalidateQueries({ queryKey: getListXStoreSalesQueryKey() }),
+            qc.invalidateQueries({ queryKey: getListXStoreHeldSalesQueryKey() }),
+          ]);
+        }
+      } finally {
+        if (active) setSyncingOfflineQueue(false);
+      }
+    };
+    const onQueueChanged = () => { void refreshSummary(); };
+    window.addEventListener('online', syncPendingOperations);
+    window.addEventListener('xstore:offline-queue-updated', onQueueChanged);
+    window.addEventListener('xstore:offline-queue-synced', onQueueChanged);
+    void syncPendingOperations();
+    return () => {
+      active = false;
+      window.removeEventListener('online', syncPendingOperations);
+      window.removeEventListener('xstore:offline-queue-updated', onQueueChanged);
+      window.removeEventListener('xstore:offline-queue-synced', onQueueChanged);
+    };
+  }, [user.id, qc]);
   const [loggingOut, setLoggingOut] = useState(false);
   useEffect(() => { if (!user) return; try { setReadNotificationIds(JSON.parse(localStorage.getItem(`xstore-notifications:${user.id}`) || '[]') as string[]); } catch { setReadNotificationIds([]); } }, [user?.id]);
   async function handleLogout() {
@@ -1067,8 +1109,14 @@ function AppShell({ children, user, refetch }: { children: ReactNode; user: Sess
                 {(!isPoultryStore || canSeePoultryNotifications) && <span className="top-avatar">{user.name.slice(0,1)}</span>}
               </div>
             </header>
-            {!isOnline && <div role="status" aria-live="polite" style={{ margin: '12px 20px 0', padding: '10px 14px', border: '1px solid #d8a44b', borderRadius: 10, background: '#fff8e8', color: '#79520b', fontWeight: 700, fontSize: 13 }}>
-              الاتصال بالإنترنت مقطوع — يتم عرض آخر بيانات محفوظة على هذا الجهاز. البيع والتحصيل وتعديل البيانات لن تُحفظ دون اتصال في هذه المرحلة.
+            {(!isOnline || offlineQueueSummary.pending > 0 || offlineQueueSummary.blocked > 0 || syncingOfflineQueue) && <div role="status" aria-live="polite" style={{ margin: '12px 20px 0', padding: '10px 14px', border: '1px solid #d8a44b', borderRadius: 10, background: '#fff8e8', color: '#79520b', fontWeight: 700, fontSize: 13 }}>
+              {!isOnline
+                ? 'الاتصال بالإنترنت مقطوع — يتم عرض آخر بيانات محفوظة على هذا الجهاز.'
+                : syncingOfflineQueue
+                  ? 'جارٍ مزامنة العمليات المحفوظة على هذا الجهاز…'
+                  : offlineQueueSummary.blocked > 0
+                    ? 'توجد ' + offlineQueueSummary.blocked + ' عملية تحتاج مراجعة قبل المزامنة.'
+                    : 'توجد ' + offlineQueueSummary.pending + ' عملية محفوظة على الجهاز وتنتظر المزامنة.'}
             </div>}
             <main className="main-content">{children}</main>
           </div>
