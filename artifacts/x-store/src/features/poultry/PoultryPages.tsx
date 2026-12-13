@@ -183,6 +183,15 @@ function PoultryCustomersView({ mode = 'customers', session }: { mode?: 'custome
     finally{setBusy(false);}
   }
 
+  useEffect(() => {
+    const refreshAfterSync = () => {
+      void loadCustomers().catch(e => setError(e instanceof Error ? e.message : 'تعذر تحديث العملاء بعد المزامنة.'));
+      if (selected) void loadStatement(selected);
+    };
+    window.addEventListener('xstore:offline-queue-synced', refreshAfterSync);
+    return () => window.removeEventListener('xstore:offline-queue-synced', refreshAfterSync);
+  }, [search, selected, from, to]);
+
   const invoiceGrossTotal=roundMoney((Number(invoice.quantityKg)||0)*(Number(invoice.unitPrice)||0));
   const deadWeightKg=Math.max(0,Number(invoice.deadWeightKg)||0);
   const deadTotal=roundMoney(deadWeightKg*(Number(invoice.unitPrice)||0));
@@ -767,6 +776,19 @@ export function PoultrySalePage({ session }: { session: SessionUser | null }) {
     });
     return () => { cancelled = true; };
   }, [customerId]);
+  useEffect(() => {
+    const refreshAfterSync = async () => {
+      try {
+        const rows = await poultryApi.listCustomers();
+        const updated = rows.find(row => row.id === customerId);
+        if (updated) setCustomer(updated);
+      } catch {
+        // Keep the locally cached customer visible until the next successful refresh.
+      }
+    };
+    window.addEventListener('xstore:offline-queue-synced', refreshAfterSync);
+    return () => window.removeEventListener('xstore:offline-queue-synced', refreshAfterSync);
+  }, [customerId]);
 
   const deadWeightKg = Math.max(0, Number(invoice.deadWeightKg) || 0);
   const deadTotal = roundMoney(deadWeightKg * (Number(invoice.unitPrice) || 0));
@@ -946,9 +968,19 @@ export function PoultrySalePage({ session }: { session: SessionUser | null }) {
         ? 'تم تسجيل الفاتورة وتسجيل المبلغ الزائد كتحصيل من الرصيد السابق.'
         : 'تم تسجيل الفاتورة بنجاح.');
       setInvoice({ productName: 'فراخ', quantityKg: '', unitPrice: '', deadWeightKg: '', amountPaid: '' });
-      const refreshed = await poultryApi.listCustomers();
-      const updated = refreshed.find(row => row.id === customer.id);
-      if (updated) setCustomer(updated);
+      if (!navigator.onLine) {
+        setCustomer(current => current ? {
+          ...current,
+          balance: roundMoney(current.balance + result.total - result.amountReceived),
+          totalSales: roundMoney(current.totalSales + result.total),
+          totalPaid: roundMoney(current.totalPaid + result.amountReceived),
+        } : current);
+        setNotice('تم حفظ فاتورة الدواجن على الجهاز، وستتم مزامنتها تلقائيًا عند رجوع الإنترنت.');
+      } else {
+        const refreshed = await poultryApi.listCustomers();
+        const updated = refreshed.find(row => row.id === customer.id);
+        if (updated) setCustomer(updated);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'تعذر تسجيل الفاتورة.');
     } finally {
