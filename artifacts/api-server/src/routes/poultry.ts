@@ -163,12 +163,22 @@ router.post("/xstore/poultry/customers", async (req, res): Promise<void> => {
   const user = getXStoreUser(res);
   if (!user.tenantId || !hasRole(user, ["tenant_admin", "cashier", "customer_management"])) { res.status(403).json({ error: "ليس لديك صلاحية إضافة عميل." }); return; }
   if (!(await ensurePoultryTenantAccess(user, res))) return;
+  const operationId = req.get("Idempotency-Key")?.trim() || null;
+  if (operationId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId)) { res.status(400).json({ error: "معرّف العملية غير صالح." }); return; }
+  if (operationId) {
+    const [existing] = await db.select().from(xstoreCustomers).where(eq(xstoreCustomers.id, operationId)).limit(1);
+    if (existing) {
+      if (existing.tenantId !== user.tenantId) { res.status(409).json({ error: "معرّف العملية مستخدم في متجر آخر." }); return; }
+      res.status(200).json({ ...existing, createdAt: iso(existing.createdAt), updatedAt: iso(existing.updatedAt) });
+      return;
+    }
+  }
   const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
   const phone = typeof req.body?.phone === "string" ? req.body.phone.trim() : "";
   const shopName = typeof req.body?.shopName === "string" ? req.body.shopName.trim() : "";
   const shopAddress = typeof req.body?.shopAddress === "string" ? req.body.shopAddress.trim() : "";
   if (!name) { res.status(400).json({ error: "اسم العميل مطلوب." }); return; }
-  const [customer] = await db.insert(xstoreCustomers).values({ tenantId: user.tenantId, name, phone: phone || "", shopName: shopName || null, shopAddress: shopAddress || null }).returning();
+  const [customer] = await db.insert(xstoreCustomers).values({ ...(operationId ? { id: operationId } : {}), tenantId: user.tenantId, name, phone: phone || "", shopName: shopName || null, shopAddress: shopAddress || null }).returning();
   if (!customer) { res.status(500).json({ error: "تعذر إنشاء العميل." }); return; }
   try {
     await audit(user, "poultry.customer_created", user.tenantId, "poultry_customer", customer.id, "تم إضافة العميل " + name);
