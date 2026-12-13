@@ -18,7 +18,7 @@ import {
   useListXStoreAuditLogs, useListXStoreHeldSales, useListXStoreProducts, useListXStoreSales,
   useGetXStoreProfitLossReport, useListXStoreSubscriptionPayments, useListXStoreTeam, useListXStoreTenants, useReleaseXStoreHeldSale, useUpdateXStoreProduct,
   useUpdateXStoreTenant, useUpdateXStoreTenantCredentials, useUpdateXStoreContactSettings, useUpdateXStoreStoreSettings, useCheckoutXStoreSale,
-  getXStoreOfflineQueueSummary, flushXStoreOfflineQueue,
+  getXStoreOfflineQueueSummary, flushXStoreOfflineQueue, queueXStoreOfflineOperation,
 } from '@workspace/api-client-react';
 import type { AuthStatus, HeldSale, Product, Tenant, Sale, SaleInvoiceItem, SessionUser, TeamMember, TeamPermission } from '@workspace/api-client-react';
 import { Route, Switch, Redirect, Link, useLocation, Router as WouterRouter } from 'wouter';
@@ -2960,7 +2960,40 @@ function PosPage() {
    const cashAmount=Number(received);
    const cashAmountInvalid=payment==='cash'&&(!received.trim()||!Number.isFinite(cashAmount)||cashAmount<=0||roundMoney(cashAmount)<total);
    const transferSenderInvalid=(payment==='wallet'||payment==='instapay')&&!transferSender.trim();
-   function finish(){if(!cartLines.length||customerPhoneInvalid||cashAmountInvalid||transferSenderInvalid)return;checkout.mutate({data:{invoiceNo:invoiceReference,saleType,items:cartLines.map(p=>({productId:p.id,quantity:p.count})),discountAmount:disc,paymentMethod:payment,amountReceived:payment==='cash'?roundMoney(cashAmount):total,transferSender:payment==='wallet'||payment==='instapay'?transferSender.trim():null,customerName:customerName.trim()||null,customerPhone:invoicePhone.trim()||null,tableNumber:isRestaurantStore?tableNumber.trim()||null:null,orderType:isRestaurantStore?orderType:null}},{onSuccess:s=>{setCart({});setDiscount('0');setReceived('');setTransferSender('');setCustomerName('');setCustomerPhone('');setTableNumber('');setOrderType('external');setPhoneCountryOverride(null);setInvoiceReference(createHeldInvoiceReference());setPayment('cash');setReceiptSale(s);qc.invalidateQueries({queryKey:getListXStoreProductsQueryKey()});qc.invalidateQueries({queryKey:getListXStoreSalesQueryKey()});qc.invalidateQueries({queryKey:getGetXStoreDashboardQueryKey()});qc.invalidateQueries({queryKey:getGetXStoreProfitLossReportQueryKey()});setNotice(`تمت عملية البيع · ${s.invoiceNo}`)}})}
+   async function finish(){
+     if(!cartLines.length||customerPhoneInvalid||cashAmountInvalid||transferSenderInvalid)return;
+     const payload={invoiceNo:invoiceReference,saleType,items:cartLines.map(p=>({productId:p.id,quantity:p.count})),discountAmount:disc,paymentMethod:payment,amountReceived:payment==='cash'?roundMoney(cashAmount):total,transferSender:payment==='wallet'||payment==='instapay'?transferSender.trim():null,customerName:customerName.trim()||null,customerPhone:invoicePhone.trim()||null,tableNumber:isRestaurantStore?tableNumber.trim()||null:null,orderType:isRestaurantStore?orderType:null};
+     if(!navigator.onLine){
+       try{
+         const operationId=await queueXStoreOfflineOperation('/api/xstore/sales',payload);
+         const createdAt=new Date();
+         const localSale:Sale={
+           id:operationId,tenantId:session.data?.tenantId||'',tenantName:session.data?.tenantName||null,
+           invoiceNo:invoiceReference,saleType,cashierName:session.data?.name||'—',
+           customerName:payload.customerName,customerPhone:payload.customerPhone,
+           tableNumber:payload.tableNumber,orderType:payload.orderType,
+           itemCount:cartLines.reduce((sum,p)=>sum+p.count,0),
+           items:cartLines.map(p=>({productId:p.id,name:p.name,sku:p.sku,unitPrice:p.salePrice,quantity:p.count,returnedQuantity:0})),
+           subtotal,discountAmount:disc,taxAmount:tax,total,grossProfit:null,
+           paymentMethod:payment,transferSender:payload.transferSender,
+           amountReceived:payload.amountReceived,changeAmount:roundMoney(Math.max(0,payload.amountReceived-total)),
+           status:'completed',createdAt,exchangeEvents:[],
+         };
+         setReceiptSale(localSale);
+         qc.setQueryData<Product[]>(getListXStoreProductsQueryKey(),previous=>(previous||products.data||[]).map(product=>{
+           const line=cartLines.find(item=>item.id===product.id);
+           return line?{...product,quantity:Math.max(0,product.quantity-line.count)}:product;
+         }));
+         qc.setQueryData<Sale[]>(getListXStoreSalesQueryKey(),previous=>[localSale,...(previous||[])]);
+         setCart({});setDiscount('0');setReceived('');setTransferSender('');setCustomerName('');setCustomerPhone('');setTableNumber('');setOrderType('external');setPhoneCountryOverride(null);setInvoiceReference(createHeldInvoiceReference());setPayment('cash');
+         setNotice('تم حفظ الفاتورة على هذا الجهاز، وستتم مزامنتها تلقائيًا عند رجوع الإنترنت.');
+       }catch(error){
+         setNotice(error instanceof Error?error.message:'تعذر حفظ الفاتورة على هذا الجهاز.');
+       }
+       return;
+     }
+     checkout.mutate({data:payload},{onSuccess:s=>{setCart({});setDiscount('0');setReceived('');setTransferSender('');setCustomerName('');setCustomerPhone('');setTableNumber('');setOrderType('external');setPhoneCountryOverride(null);setInvoiceReference(createHeldInvoiceReference());setPayment('cash');setReceiptSale(s);qc.invalidateQueries({queryKey:getListXStoreProductsQueryKey()});qc.invalidateQueries({queryKey:getListXStoreSalesQueryKey()});qc.invalidateQueries({queryKey:getGetXStoreDashboardQueryKey()});qc.invalidateQueries({queryKey:getGetXStoreProfitLossReportQueryKey()});setNotice(`تمت عملية البيع · ${s.invoiceNo}`)}});
+   }
    function park(){if(!cartLines.length||customerPhoneInvalid)return;hold.mutate({data:{reference:invoiceReference,saleType,items:cartLines.map(p=>({productId:p.id,quantity:p.count})),customerName:customerName.trim()||null,customerPhone:invoicePhone.trim()||null,discountAmount:disc,paymentMethod:payment,transferSender:transferSender.trim()||null,amountReceived:roundMoney(Number(received)||0)}},{onSuccess:heldSale=>{setCart({});setDiscount('0');setReceived('');setTransferSender('');setCustomerName('');setCustomerPhone('');setTableNumber('');setOrderType('external');setPhoneCountryOverride(null);setInvoiceReference(createHeldInvoiceReference());setPayment('cash');qc.invalidateQueries({queryKey:getListXStoreHeldSalesQueryKey()});setNotice(`تم تعليق الفاتورة ${heldSale.reference}`)}})}
    function clearCurrentCart(){setCart({});setDiscount('0');setReceived('');setTransferSender('');setCustomerName('');setCustomerPhone('');setTableNumber('');setOrderType('external');setPhoneCountryOverride(null);setInvoiceReference(createHeldInvoiceReference())}
   function closeExchange(){setExchangeOpen(false);setExchangeInvoiceNo('');setExchangeLoadedInvoiceNo('');setExchangeReturnItems({});setExchangeReplacementProductId('');setExchangeReplacementQuantity(1);setExchangeAmountReceived('');setExchangePayment('cash');setExchangePaymentError('')}
