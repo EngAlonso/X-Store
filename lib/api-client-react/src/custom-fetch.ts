@@ -14,7 +14,12 @@ const NO_BODY_STATUS = new Set([204, 205, 304]);
 
 function isXStoreApiRequest(url: string): boolean {
   try {
-    return new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost").pathname.startsWith("/api/xstore/");
+    const path = new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost").pathname;
+    return path === "/api/xstore/session" ||
+      path === "/api/xstore/products" ||
+      path === "/api/xstore/sales" ||
+      path === "/api/xstore/held-sales" ||
+      path.startsWith("/api/xstore/poultry/") && !path.includes("/backup");
   } catch {
     return false;
   }
