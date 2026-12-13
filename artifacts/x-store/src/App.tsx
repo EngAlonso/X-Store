@@ -872,13 +872,16 @@ function AppShell({ children, user, refetch }: { children: ReactNode; user: Sess
     const handleOnline = () => { setIsOnline(true); setIsUsingCachedData(false); };
     const handleOffline = () => setIsOnline(false);
     const handleCachedFallback = () => setIsUsingCachedData(true);
+    const handleOnlineDataRestored = () => setIsUsingCachedData(false);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     window.addEventListener('xstore:offline-fallback', handleCachedFallback);
+    window.addEventListener('xstore:online-data-restored', handleOnlineDataRestored);
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('xstore:offline-fallback', handleCachedFallback);
+      window.removeEventListener('xstore:online-data-restored', handleOnlineDataRestored);
     };
   }, []);
   const displayScaleKey = `xstore-display-scale:${user.id}`;
