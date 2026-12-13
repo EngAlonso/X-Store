@@ -7,7 +7,7 @@ import {
 import type { Request, Response } from "express";
 
 const COOKIE_NAME = "xstore_session";
-const SESSION_SECONDS = 60 * 60 * 24 * 7;
+const SESSION_SECONDS = 60 * 60 * 24 * 90;
 const PASSWORD_KEY_LENGTH = 64;
 const SCRYPT_OPTIONS = { N: 32_768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const DUMMY_PASSWORD_HASH =
