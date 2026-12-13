@@ -25,6 +25,16 @@ function isXStoreApiRequest(url: string): boolean {
   }
 }
 
+function isQueueableXStoreMutation(url: string): boolean {
+  try {
+    const path = new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost").pathname;
+    return path === "/api/xstore/sales" ||
+      /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(path);
+  } catch {
+    return false;
+  }
+}
+
 function isXStoreSessionRequest(url: string): boolean {
   try {
     return new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost").pathname === "/api/xstore/session";
@@ -383,11 +393,24 @@ export async function customFetch<T = unknown>(
   }
 
   const requestInfo = { method, url: resolveUrl(input) };
+  if (
+    method === "POST" &&
+    isQueueableXStoreMutation(requestInfo.url) &&
+    !headers.has("idempotency-key") &&
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    headers.set("Idempotency-Key", crypto.randomUUID());
+  }
 
   let response: Response;
   try {
     response = await fetch(input, { ...init, method, headers });
   } catch (error) {
+    const idempotencyKey = headers.get("idempotency-key");
+    if (idempotencyKey && error && typeof error === "object") {
+      Object.assign(error, { idempotencyKey });
+    }
     if (method === "GET" && isXStoreApiRequest(requestInfo.url)) {
       const cached = await getCachedXStoreApiResponse<T>(requestInfo.url);
       if (cached !== null) return cached;
@@ -401,7 +424,10 @@ export async function customFetch<T = unknown>(
       const cached = await getCachedXStoreApiResponse<T>(requestInfo.url);
       if (cached !== null) return cached;
     }
-    throw new ApiError(response, errorData, requestInfo);
+    const apiError = new ApiError(response, errorData, requestInfo);
+    const idempotencyKey = headers.get("idempotency-key");
+    if (idempotencyKey) Object.assign(apiError, { idempotencyKey });
+    throw apiError;
   }
 
   const result = await parseSuccessBody(response, responseType, requestInfo);
