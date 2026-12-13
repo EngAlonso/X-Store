@@ -138,6 +138,51 @@ async function poultryRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
+function shouldQueuePoultryWrite(error: unknown): boolean {
+  const status = error && typeof error === 'object' && 'status' in error
+    ? Number((error as { status?: unknown }).status)
+    : 0;
+  return (typeof navigator !== 'undefined' && !navigator.onLine) || error instanceof TypeError || status >= 500;
+}
+
+function requestOperationId(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object' || !('idempotencyKey' in error)) return undefined;
+  const value = (error as { idempotencyKey?: unknown }).idempotencyKey;
+  return typeof value === 'string' && value ? value : undefined;
+}
+
+async function queuePoultryInvoice(customerId: string, input: PoultryInvoiceInput, operationId?: string): Promise<PoultryInvoiceResult> {
+  const path = '/customers/' + encodeURIComponent(customerId) + '/invoices';
+  const id = await queueXStoreOfflineOperation('/api/xstore/poultry' + path, input, operationId);
+  const session = await getCachedXStoreApiResponse<{ name?: string }>('/api/xstore/session');
+  const total = roundMoney(input.items.reduce((sum, item) => sum + Math.max(0, roundMoney(item.quantityKg * item.unitPrice) - roundMoney((item.deadWeightKg || 0) * item.unitPrice)), 0));
+  const amountReceived = Math.max(0, roundMoney(input.amountPaid));
+  const amountPaid = Math.min(total, amountReceived);
+  const extraCollection = roundMoney(Math.max(0, amountReceived - total));
+  return {
+    id,
+    invoiceNo: 'PD-OFF-' + id.replaceAll('-', '').slice(0, 24).toUpperCase(),
+    total,
+    deadWeightKg: roundMoney(input.items.reduce((sum, item) => sum + (item.deadWeightKg || 0), 0)),
+    deadTotal: roundMoney(input.items.reduce((sum, item) => sum + roundMoney((item.deadWeightKg || 0) * item.unitPrice), 0)),
+    amountPaid,
+    extraCollection,
+    amountReceived,
+    balance: roundMoney(total - amountPaid),
+    createdAt: new Date().toISOString(),
+    cashierName: session?.name || '—',
+  };
+}
+
+async function queuePoultryPayment(customerId: string, amount: number, note?: string, operationId?: string): Promise<PoultryPaymentResult> {
+  const action = note === undefined ? 'payments' : 'manual-debt';
+  const path = '/customers/' + encodeURIComponent(customerId) + '/' + action;
+  const body = note === undefined ? { amount } : { amount, note };
+  const id = await queueXStoreOfflineOperation('/api/xstore/poultry' + path, body, operationId);
+  const session = await getCachedXStoreApiResponse<{ name?: string }>('/api/xstore/session');
+  return { id, amount: roundMoney(amount), createdAt: new Date().toISOString(), collectorName: session?.name || '—' };
+}
+
 export const poultryApi = {
   listCustomers(search = '') {
     return poultryRequest<PoultryCustomer[]>('/customers?search=' + encodeURIComponent(search));
@@ -153,46 +198,33 @@ export const poultryApi = {
   },
   async createInvoice(customerId: string, input: PoultryInvoiceInput) {
     const path = '/customers/' + encodeURIComponent(customerId) + '/invoices';
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      const operationId = await queueXStoreOfflineOperation('/api/xstore/poultry' + path, input);
-      const session = await getCachedXStoreApiResponse<{ name?: string }>('/api/xstore/session');
-      const total = roundMoney(input.items.reduce((sum, item) => sum + Math.max(0, roundMoney(item.quantityKg * item.unitPrice) - roundMoney((item.deadWeightKg || 0) * item.unitPrice)), 0));
-      const amountReceived = Math.max(0, roundMoney(input.amountPaid));
-      const amountPaid = Math.min(total, amountReceived);
-      const extraCollection = roundMoney(Math.max(0, amountReceived - total));
-      return {
-        id: operationId,
-        invoiceNo: 'PD-OFF-' + operationId.replaceAll('-', '').slice(0, 24).toUpperCase(),
-        total,
-        deadWeightKg: roundMoney(input.items.reduce((sum, item) => sum + (item.deadWeightKg || 0), 0)),
-        deadTotal: roundMoney(input.items.reduce((sum, item) => sum + roundMoney((item.deadWeightKg || 0) * item.unitPrice), 0)),
-        amountPaid,
-        extraCollection,
-        amountReceived,
-        balance: roundMoney(total - amountPaid),
-        createdAt: new Date().toISOString(),
-        cashierName: session?.name || '—',
-      } satisfies PoultryInvoiceResult;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return queuePoultryInvoice(customerId, input);
+    try {
+      return await poultryRequest<PoultryInvoiceResult>(path, { method: 'POST', body: JSON.stringify(input) });
+    } catch (error) {
+      if (shouldQueuePoultryWrite(error)) return queuePoultryInvoice(customerId, input, requestOperationId(error));
+      throw error;
     }
-    return poultryRequest<PoultryInvoiceResult>(path, { method: 'POST', body: JSON.stringify(input) });
   },
   async collectPayment(customerId: string, amount: number) {
     const path = '/customers/' + encodeURIComponent(customerId) + '/payments';
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      const operationId = await queueXStoreOfflineOperation('/api/xstore/poultry' + path, { amount });
-      const session = await getCachedXStoreApiResponse<{ name?: string }>('/api/xstore/session');
-      return { id: operationId, amount: roundMoney(amount), createdAt: new Date().toISOString(), collectorName: session?.name || '—' };
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return queuePoultryPayment(customerId, amount);
+    try {
+      return await poultryRequest<PoultryPaymentResult>(path, { method: 'POST', body: JSON.stringify({ amount }) });
+    } catch (error) {
+      if (shouldQueuePoultryWrite(error)) return queuePoultryPayment(customerId, amount, undefined, requestOperationId(error));
+      throw error;
     }
-    return poultryRequest<PoultryPaymentResult>(path, { method: 'POST', body: JSON.stringify({ amount }) });
   },
   async addManualDebt(customerId: string, amount: number, note: string) {
     const path = '/customers/' + encodeURIComponent(customerId) + '/manual-debt';
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      const operationId = await queueXStoreOfflineOperation('/api/xstore/poultry' + path, { amount, note });
-      const session = await getCachedXStoreApiResponse<{ name?: string }>('/api/xstore/session');
-      return { id: operationId, amount: roundMoney(amount), createdAt: new Date().toISOString(), collectorName: session?.name || '—' };
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return queuePoultryPayment(customerId, amount, note);
+    try {
+      return await poultryRequest<PoultryPaymentResult>(path, { method: 'POST', body: JSON.stringify({ amount, note }) });
+    } catch (error) {
+      if (shouldQueuePoultryWrite(error)) return queuePoultryPayment(customerId, amount, note, requestOperationId(error));
+      throw error;
     }
-    return poultryRequest<PoultryPaymentResult>(path, { method: 'POST', body: JSON.stringify({ amount, note }) });
   },
   listInvoices(from = '', to = '', search = '') {
     const params = new URLSearchParams();
