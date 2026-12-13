@@ -95,6 +95,15 @@ async function poultryRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const url = '/api/xstore/poultry' + path;
+  const method = (init?.method || 'GET').toUpperCase();
+  if (
+    method === 'POST' &&
+    /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(url) &&
+    !headers.has('Idempotency-Key') &&
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) headers.set('Idempotency-Key', crypto.randomUUID());
+  const idempotencyKey = headers.get('Idempotency-Key');
   let response: Response;
   try {
     response = await fetch(url, {
@@ -104,6 +113,7 @@ async function poultryRequest<T>(path: string, init?: RequestInit): Promise<T> {
       headers,
     });
   } catch (error) {
+    if (idempotencyKey && error && typeof error === 'object') Object.assign(error, { idempotencyKey });
     if (!init?.method || init.method.toUpperCase() === 'GET') {
       const cached = await getCachedXStoreApiResponse<T>(url);
       if (cached !== null) return cached;
@@ -117,7 +127,10 @@ async function poultryRequest<T>(path: string, init?: RequestInit): Promise<T> {
       if (cached !== null) return cached;
     }
     const message = payload && typeof payload.error === 'string' ? payload.error : 'تعذر تنفيذ العملية.';
-    throw new Error(message);
+    const requestError = new Error(message) as Error & { status?: number; idempotencyKey?: string };
+    requestError.status = response.status;
+    if (idempotencyKey) requestError.idempotencyKey = idempotencyKey;
+    throw requestError;
   }
   if (!init?.method || init.method.toUpperCase() === 'GET') {
     await cacheXStoreApiResponse(url, payload);
