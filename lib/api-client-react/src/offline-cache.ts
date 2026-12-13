@@ -110,9 +110,40 @@ export async function cacheXStoreApiResponse(url: string, value: unknown, isSess
     return;
   }
 
+  const sessionKey = cacheKey(value.id, "/api/xstore/session");
+  const previousSession = await readRecord(sessionKey);
+  if (previousSession && isSessionPayload(previousSession.value)) {
+    const previous = previousSession.value as Record<string, unknown>;
+    const current = value as Record<string, unknown>;
+    const authorizationChanged =
+      previous.tenantId !== current.tenantId ||
+      previous.role !== current.role ||
+      previous.storeType !== current.storeType ||
+      JSON.stringify(previous.permissions ?? []) !== JSON.stringify(current.permissions ?? []);
+    if (authorizationChanged) {
+      const database = await openDatabase();
+      if (database) {
+        await new Promise<void>((resolve) => {
+          const transaction = database.transaction(CACHE_STORE, "readwrite");
+          const store = transaction.objectStore(CACHE_STORE);
+          const request = store.openCursor();
+          request.onsuccess = () => {
+            const cursor = request.result;
+            if (!cursor) return;
+            const record = cursor.value as CacheRecord;
+            if (record.userId === value.id && record.key !== sessionKey) cursor.delete();
+            cursor.continue();
+          };
+          transaction.oncomplete = () => resolve();
+          transaction.onerror = () => resolve();
+          transaction.onabort = () => resolve();
+        });
+      }
+    }
+  }
   await writeActiveUserId(value.id);
   await writeRecord({
-    key: cacheKey(value.id, "/api/xstore/session"),
+    key: sessionKey,
     userId: value.id,
     cachedAt: Date.now(),
     value,
