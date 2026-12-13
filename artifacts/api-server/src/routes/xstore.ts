@@ -3179,6 +3179,24 @@ router.post("/xstore/sales", async (req, res): Promise<void> => {
   }
   const tenantId = requireTenant(res, actor);
   if (!tenantId) return;
+  const operationId = req.get("Idempotency-Key")?.trim() || null;
+  if (operationId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId)) {
+    res.status(400).json({ error: "Invalid idempotency key." });
+    return;
+  }
+  if (operationId) {
+    const [existing] = await db.select().from(xstoreSales).where(eq(xstoreSales.id, operationId)).limit(1);
+    if (existing) {
+      if (existing.tenantId !== tenantId || existing.cashierUserId !== actor.id) {
+        res.status(409).json({ error: "This offline operation ID is already in use." });
+        return;
+      }
+      res.status(200).json(CheckoutXStoreSaleResponse.parse(
+        saleDto(existing, actor, null, actor.name, [], undefined),
+      ));
+      return;
+    }
+  }
   const parsed = CheckoutXStoreSaleBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
@@ -3320,6 +3338,7 @@ router.post("/xstore/sales", async (req, res): Promise<void> => {
       const [createdSale] = await tx
         .insert(xstoreSales)
         .values({
+          ...(operationId ? { id: operationId } : {}),
           tenantId,
           cashierUserId: actor.id,
           invoiceNo: requestedInvoiceNo || invoiceNumber(),
@@ -3391,6 +3410,15 @@ router.post("/xstore/sales", async (req, res): Promise<void> => {
     if (error instanceof DomainError) {
       res.status(error.statusCode).json({ error: error.message });
       return;
+    }
+    if (operationId && isUniqueViolation(error)) {
+      const [existing] = await db.select().from(xstoreSales).where(eq(xstoreSales.id, operationId)).limit(1);
+      if (existing && existing.tenantId === tenantId && existing.cashierUserId === actor.id) {
+        res.status(200).json(CheckoutXStoreSaleResponse.parse(
+          saleDto(existing, actor, null, actor.name, [], undefined),
+        ));
+        return;
+      }
     }
     throw error;
   }
