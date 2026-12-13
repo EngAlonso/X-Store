@@ -297,3 +297,32 @@ export async function flushXStoreOfflineQueue(): Promise<{ synced: number; pendi
   }
   return { synced, ...summary };
 }
+
+
+export async function updateCachedXStoreApiResponses(
+  urlPrefix: string,
+  update: (value: unknown) => unknown,
+): Promise<void> {
+  const userId = await readActiveUserId();
+  if (!userId) return;
+  const database = await openDatabase();
+  if (!database) return;
+  const keyPrefix = cacheKey(userId, urlPrefix);
+  await new Promise<void>((resolve) => {
+    const transaction = database.transaction(CACHE_STORE, "readwrite");
+    const store = transaction.objectStore(CACHE_STORE);
+    const request = store.openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const record = cursor.value as CacheRecord;
+      if (record.userId === userId && record.key.startsWith(keyPrefix)) {
+        cursor.update({ ...record, cachedAt: Date.now(), value: update(record.value) });
+      }
+      cursor.continue();
+    };
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => resolve();
+    transaction.onabort = () => resolve();
+  });
+}
