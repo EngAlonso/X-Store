@@ -2832,6 +2832,7 @@ function PosPage() {
   const [exchangeInvoiceNo,setExchangeInvoiceNo]=useState(''),[exchangeLoadedInvoiceNo,setExchangeLoadedInvoiceNo]=useState(''),[exchangeReturnItems,setExchangeReturnItems]=useState<Record<string,number>>({});
   const [exchangeReplacementProductId,setExchangeReplacementProductId]=useState(''),[exchangeReplacementQuantity,setExchangeReplacementQuantity]=useState(1);
   const [exchangeAmountReceived,setExchangeAmountReceived]=useState('');
+  const [savingOfflineSale,setSavingOfflineSale]=useState(false);
   const [exchangePayment,setExchangePayment]=useState<'cash'|'card'|'wallet'>('cash');
   const [exchangePaymentError,setExchangePaymentError]=useState('');
   const exchangeInvoiceItems=useGetXStoreSaleInvoiceItems(exchangeLoadedInvoiceNo,{query:{queryKey:getGetXStoreSaleInvoiceItemsQueryKey(exchangeLoadedInvoiceNo),enabled:Boolean(exchangeLoadedInvoiceNo)}});
@@ -2965,8 +2966,10 @@ function PosPage() {
    async function finish(){
      if(!cartLines.length||customerPhoneInvalid||cashAmountInvalid||transferSenderInvalid)return;
      const payload={invoiceNo:invoiceReference,saleType,items:cartLines.map(p=>({productId:p.id,quantity:p.count})),discountAmount:disc,paymentMethod:payment,amountReceived:payment==='cash'?roundMoney(cashAmount):total,transferSender:payment==='wallet'||payment==='instapay'?transferSender.trim():null,customerName:customerName.trim()||null,customerPhone:invoicePhone.trim()||null,tableNumber:isRestaurantStore?tableNumber.trim()||null:null,orderType:isRestaurantStore?orderType:null};
-     if(!navigator.onLine){
-       try{
+     const saveLocally = async () => {
+       if (savingOfflineSale) return;
+       setSavingOfflineSale(true);
+       try {
          const operationId=await queueXStoreOfflineOperation('/api/xstore/sales',payload);
          const createdAt=new Date();
          const localSale:Sale={
@@ -2989,12 +2992,28 @@ function PosPage() {
          qc.setQueryData<Sale[]>(getListXStoreSalesQueryKey(),previous=>[localSale,...(previous||[])]);
          setCart({});setDiscount('0');setReceived('');setTransferSender('');setCustomerName('');setCustomerPhone('');setTableNumber('');setOrderType('external');setPhoneCountryOverride(null);setInvoiceReference(createHeldInvoiceReference());setPayment('cash');
          setNotice('تم حفظ الفاتورة على هذا الجهاز، وستتم مزامنتها تلقائيًا عند رجوع الإنترنت.');
-       }catch(error){
+       } catch(error) {
          setNotice(error instanceof Error?error.message:'تعذر حفظ الفاتورة على هذا الجهاز.');
+       } finally {
+         setSavingOfflineSale(false);
        }
+     };
+     if(!navigator.onLine){
+       await saveLocally();
        return;
      }
-     checkout.mutate({data:payload},{onSuccess:s=>{setCart({});setDiscount('0');setReceived('');setTransferSender('');setCustomerName('');setCustomerPhone('');setTableNumber('');setOrderType('external');setPhoneCountryOverride(null);setInvoiceReference(createHeldInvoiceReference());setPayment('cash');setReceiptSale(s);qc.invalidateQueries({queryKey:getListXStoreProductsQueryKey()});qc.invalidateQueries({queryKey:getListXStoreSalesQueryKey()});qc.invalidateQueries({queryKey:getGetXStoreDashboardQueryKey()});qc.invalidateQueries({queryKey:getGetXStoreProfitLossReportQueryKey()});setNotice(`تمت عملية البيع · ${s.invoiceNo}`)}});
+     try {
+       const sale = await checkout.mutateAsync({data:payload});
+       setCart({});setDiscount('0');setReceived('');setTransferSender('');setCustomerName('');setCustomerPhone('');setTableNumber('');setOrderType('external');setPhoneCountryOverride(null);setInvoiceReference(createHeldInvoiceReference());setPayment('cash');setReceiptSale(sale);
+       qc.invalidateQueries({queryKey:getListXStoreProductsQueryKey()});qc.invalidateQueries({queryKey:getListXStoreSalesQueryKey()});qc.invalidateQueries({queryKey:getGetXStoreDashboardQueryKey()});qc.invalidateQueries({queryKey:getGetXStoreProfitLossReportQueryKey()});
+       setNotice(`تمت عملية البيع · ${sale.invoiceNo}`);
+     } catch(error) {
+       const status = error && typeof error === 'object' && 'status' in error ? Number((error as {status?:unknown}).status) : 0;
+       if(error instanceof TypeError || status >= 500 || !navigator.onLine) {
+         await saveLocally();
+         checkout.reset();
+       }
+     }
    }
    function park(){if(!cartLines.length||customerPhoneInvalid)return;hold.mutate({data:{reference:invoiceReference,saleType,items:cartLines.map(p=>({productId:p.id,quantity:p.count})),customerName:customerName.trim()||null,customerPhone:invoicePhone.trim()||null,discountAmount:disc,paymentMethod:payment,transferSender:transferSender.trim()||null,amountReceived:roundMoney(Number(received)||0)}},{onSuccess:heldSale=>{setCart({});setDiscount('0');setReceived('');setTransferSender('');setCustomerName('');setCustomerPhone('');setTableNumber('');setOrderType('external');setPhoneCountryOverride(null);setInvoiceReference(createHeldInvoiceReference());setPayment('cash');qc.invalidateQueries({queryKey:getListXStoreHeldSalesQueryKey()});setNotice(`تم تعليق الفاتورة ${heldSale.reference}`)}})}
    function clearCurrentCart(){setCart({});setDiscount('0');setReceived('');setTransferSender('');setCustomerName('');setCustomerPhone('');setTableNumber('');setOrderType('external');setPhoneCountryOverride(null);setInvoiceReference(createHeldInvoiceReference())}
@@ -3059,7 +3078,7 @@ function PosPage() {
           <label className="customer-phone-field"><span><Phone size={14}/> رقم هاتف العميل على الفاتورة <em>اختياري</em></span><div className="customer-phone-input" dir="ltr"><span className="customer-phone-prefix" aria-label={`مفتاح الدولة +${phoneCountry.callingCode}`}>+{phoneCountry.callingCode}</span><input type="tel" inputMode="tel" autoComplete="tel-national" dir="ltr" value={customerPhone} onChange={e=>changeCustomerPhone(e.target.value)} placeholder="10 1234 5678" aria-label="رقم هاتف العميل بدون مفتاح الدولة" data-testid="input-customer-phone" disabled={!cartLines.length}/></div><small>مفتاح الدولة ثابت حسب دولة المتجر: {phoneCountry.name} (+{phoneCountry.callingCode}).</small>{customerPhoneInvalid&&<small className="customer-phone-error" role="alert">تأكد من كتابة رقم هاتف صحيح لهذا المفتاح.</small>}</label>
           <div className="cart-actions">
             <button className="button button-quiet" onClick={park} disabled={!cartLines.length||hold.isPending||customerPhoneInvalid}><Pause size={15}/>{hold.isPending?'جارٍ الحفظ':'تعليق'}</button>
-            <button className="button button-confirm" onClick={finish} disabled={!cartLines.length||checkout.isPending||customerPhoneInvalid||cashAmountInvalid||transferSenderInvalid}>{checkout.isPending?'جارٍ إتمام البيع':<><CircleCheck size={17}/> إتمام البيع</>}</button>
+            <button className="button button-confirm" onClick={finish} disabled={!cartLines.length||checkout.isPending||savingOfflineSale||customerPhoneInvalid||cashAmountInvalid||transferSenderInvalid}>{savingOfflineSale?'جارٍ حفظ الفاتورة على الجهاز…':checkout.isPending?'جارٍ إتمام البيع':<><CircleCheck size={17}/> إتمام البيع</>}</button>
           </div>
           {checkout.isError&&<div className="form-error" role="alert">{checkoutErrorMessage(checkout.error)}</div>}
           {hold.isError&&<div className="form-error" role="alert">تعذر حفظ الفاتورة المعلقة. تحقق من الاتصال وحاول مرة أخرى.</div>}
