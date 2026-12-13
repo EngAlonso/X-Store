@@ -373,7 +373,7 @@ export async function flushXStoreOfflineQueue(): Promise<{ synced: number; pendi
 
 export async function updateCachedXStoreApiResponses(
   urlPrefix: string,
-  update: (value: unknown) => unknown,
+  update: (value: unknown, url?: string) => unknown,
 ): Promise<void> {
   const userId = await readActiveUserId();
   if (!userId) return;
@@ -392,7 +392,7 @@ export async function updateCachedXStoreApiResponses(
         ? record.key.startsWith(keyPrefix)
         : record.key === keyPrefix || record.key.startsWith(keyPrefix + "?");
       if (record.userId === userId && matchesKey) {
-        cursor.update({ ...record, cachedAt: Date.now(), value: update(record.value) });
+        cursor.update({ ...record, cachedAt: Date.now(), value: update(record.value, record.key.slice(userId.length + 1)) });
       }
       cursor.continue();
     };
