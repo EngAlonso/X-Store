@@ -475,9 +475,36 @@ function PoultryCustomerAccountPageView({ session }: { session: SessionUser | nu
     finally{if(showLoading)setLoading(false);}
   }
   useEffect(()=>{void loadAccount();},[customerId]);
+  useEffect(() => {
+    const refreshAfterSync = () => { void loadAccount(false); };
+    window.addEventListener('xstore:offline-queue-synced', refreshAfterSync);
+    return () => window.removeEventListener('xstore:offline-queue-synced', refreshAfterSync);
+  }, [customerId, from, to]);
   function openEdit(){if(!customer)return;setEditForm({name:customer.name||'',phone:customer.phone||'',shopName:customer.shopName||'',shopAddress:customer.shopAddress||''});setEditingCustomer(customer);}
   async function saveEdit(){if(!editingCustomer)return;if(!editForm.name.trim()){setError('اسم العميل مطلوب.');return;}setBusy(true);setError('');setNotice('');try{await poultryApi.updateCustomer(editingCustomer.id,{name:editForm.name.trim(),phone:editForm.phone.trim(),shopName:editForm.shopName.trim(),shopAddress:editForm.shopAddress.trim()});setEditingCustomer(null);setNotice('تم تعديل بيانات العميل بنجاح.');await loadAccount(false);}catch(e){setError(e instanceof Error?e.message:'تعذر تعديل بيانات العميل.');}finally{setBusy(false);}}
-  async function saveManualDebt(){const amount=Number(debtAmount),note=debtNote.trim();if(!Number.isFinite(amount)||amount<=0){setError('اكتب مبلغ مديونية أكبر من صفر.');return;}if(!note){setError('اكتب ملاحظة المديونية.');return;}setBusy(true);setError('');setNotice('');try{await poultryApi.addManualDebt(customerId,amount,note);setDebtAmount('');setDebtNote('');setDebtOpen(false);setNotice('تمت إضافة المديونية وإدخالها في كشف الحساب بالملاحظة.');await loadAccount(false);}catch(e){setError(e instanceof Error?e.message:'تعذر إضافة المديونية.');}finally{setBusy(false);}}
+  async function saveManualDebt(){
+    const amount=Number(debtAmount),note=debtNote.trim();
+    if(!Number.isFinite(amount)||amount<=0){setError('اكتب مبلغ مديونية أكبر من صفر.');return;}
+    if(!note){setError('اكتب ملاحظة المديونية.');return;}
+    setBusy(true);setError('');setNotice('');
+    try{
+      const result=await poultryApi.addManualDebt(customerId,amount,note);
+      setDebtAmount('');setDebtNote('');setDebtOpen(false);
+      if(!navigator.onLine){
+        setCustomer(current=>current?{...current,balance:roundMoney(current.balance+amount)}:current);
+        setStatement(current=>current?{
+          ...current,
+          summary:{...current.summary,remaining:roundMoney(current.summary.remaining+amount)},
+          rows:[{id:result.id,type:'manual_debt',invoiceNo:null,date:result.createdAt,actorName:result.collectorName,total:amount,paid:0,note:'مديونية يدوية: '+note,items:[]},...current.rows],
+        }:current);
+        setNotice('تم حفظ المديونية على الجهاز، وستتم مزامنتها تلقائيًا عند رجوع الإنترنت.');
+      }else{
+        setNotice('تمت إضافة المديونية وإدخالها في كشف الحساب بالملاحظة.');
+        await loadAccount(false);
+      }
+    }catch(e){setError(e instanceof Error?e.message:'تعذر إضافة المديونية.');}
+    finally{setBusy(false);}
+  }
   if(loading)return <div dir="rtl" className="loading-page"><div className="loading-card"><span className="skeleton-logo"/><span className="skeleton-line"/><span className="skeleton-line short"/></div></div>;
   return <div dir="rtl" className="poultry-customers-page"><PageTitle eyebrow="حسابات العملاء" title={customer?'حساب '+customer.name:'حساب العميل'} desc="بيانات العميل وكشف حسابه خلال الفترة التي تحددها." action={<div className="poultry-header-actions">
     <button className="button button-quiet" onClick={()=>setLocation('/poultry-customers')}><ArrowLeft size={16}/> رجوع للعملاء</button>
