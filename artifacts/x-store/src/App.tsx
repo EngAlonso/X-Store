@@ -19,6 +19,7 @@ import {
   useGetXStoreProfitLossReport, useListXStoreSubscriptionPayments, useListXStoreTeam, useListXStoreTenants, useReleaseXStoreHeldSale, useUpdateXStoreProduct,
   useUpdateXStoreTenant, useUpdateXStoreTenantCredentials, useUpdateXStoreContactSettings, useUpdateXStoreStoreSettings, useCheckoutXStoreSale,
   getXStoreOfflineQueueSummary, flushXStoreOfflineQueue, queueXStoreOfflineOperation,
+  cacheXStoreApiResponse, getCachedXStoreApiResponse,
 } from '@workspace/api-client-react';
 import type { AuthStatus, HeldSale, Product, Tenant, Sale, SaleInvoiceItem, SessionUser, TeamMember, TeamPermission } from '@workspace/api-client-react';
 import { Route, Switch, Redirect, Link, useLocation, Router as WouterRouter } from 'wouter';
@@ -2985,10 +2986,13 @@ function PosPage() {
            status:'completed',createdAt,exchangeEvents:[],
          };
          setReceiptSale(localSale);
-         qc.setQueryData<Product[]>(getListXStoreProductsQueryKey(),previous=>(previous||products.data||[]).map(product=>{
+         const updateLocalStock = (rows:Product[]) => rows.map(product=>{
            const line=cartLines.find(item=>item.id===product.id);
            return line?{...product,quantity:Math.max(0,product.quantity-line.count)}:product;
-         }));
+         });
+         qc.setQueryData<Product[]>(getListXStoreProductsQueryKey(),previous=>updateLocalStock(previous||products.data||[]));
+         const cachedProducts = await getCachedXStoreApiResponse<Product[]>('/api/xstore/products');
+         if (cachedProducts) await cacheXStoreApiResponse('/api/xstore/products',updateLocalStock(cachedProducts));
          qc.setQueryData<Sale[]>(getListXStoreSalesQueryKey(),previous=>[localSale,...(previous||[])]);
          setCart({});setDiscount('0');setReceived('');setTransferSender('');setCustomerName('');setCustomerPhone('');setTableNumber('');setOrderType('external');setPhoneCountryOverride(null);setInvoiceReference(createHeldInvoiceReference());setPayment('cash');
          setNotice('تم حفظ الفاتورة على هذا الجهاز، وستتم مزامنتها تلقائيًا عند رجوع الإنترنت.');
