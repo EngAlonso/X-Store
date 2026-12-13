@@ -3,5 +3,5 @@ export * from "./generated/api.schemas";
 export { setBaseUrl, setAuthTokenGetter } from "./custom-fetch";
 export type { AuthTokenGetter } from "./custom-fetch";
 
-export { cacheXStoreApiResponse, getCachedXStoreApiResponse, clearCachedXStoreSession, queueXStoreOfflineOperation, getXStoreOfflineQueueSummary, flushXStoreOfflineQueue } from "./offline-cache";
+export { cacheXStoreApiResponse, getCachedXStoreApiResponse, clearCachedXStoreSession, queueXStoreOfflineOperation, getXStoreOfflineQueueSummary, flushXStoreOfflineQueue, updateCachedXStoreApiResponses } from "./offline-cache";
 export type { XStoreOfflineOperation } from "./offline-cache";
