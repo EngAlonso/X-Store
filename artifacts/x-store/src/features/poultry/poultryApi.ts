@@ -157,9 +157,13 @@ function requestOperationId(error: unknown): string | undefined {
   return typeof value === 'string' && value ? value : undefined;
 }
 
-async function queuePoultryInvoice(customerId: string, input: PoultryInvoiceInput, operationId?: string): Promise<PoultryInvoiceResult> {
+async function queuePoultryInvoice(customerId: string, input: PoultryInvoiceInput, operationId?: string, requestedInvoiceNo?: string): Promise<PoultryInvoiceResult> {
   const path = '/customers/' + encodeURIComponent(customerId) + '/invoices';
-  const id = await queueXStoreOfflineOperation('/api/xstore/poultry' + path, input, operationId);
+  const id = operationId || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : '');
+  if (!id) throw new Error('هذا المتصفح لا يدعم إنشاء معرّفات آمنة للعمليات.');
+  const invoiceNo = requestedInvoiceNo || 'PD-OFF-' + id.replaceAll('-', '').slice(0, 24).toUpperCase();
+  const queuedInput = { ...input, invoiceNo };
+  await queueXStoreOfflineOperation('/api/xstore/poultry' + path, queuedInput, id);
   const session = await getCachedXStoreApiResponse<{ name?: string }>('/api/xstore/session');
   const total = roundMoney(input.items.reduce((sum, item) => sum + Math.max(0, roundMoney(item.quantityKg * item.unitPrice) - roundMoney((item.deadWeightKg || 0) * item.unitPrice)), 0));
   const amountReceived = Math.max(0, roundMoney(input.amountPaid));
@@ -167,7 +171,7 @@ async function queuePoultryInvoice(customerId: string, input: PoultryInvoiceInpu
   const extraCollection = roundMoney(Math.max(0, amountReceived - total));
   const result: PoultryInvoiceResult = {
     id,
-    invoiceNo: 'PD-OFF-' + id.replaceAll('-', '').slice(0, 24).toUpperCase(),
+    invoiceNo,
     total,
     deadWeightKg: roundMoney(input.items.reduce((sum, item) => sum + (item.deadWeightKg || 0), 0)),
     deadTotal: roundMoney(input.items.reduce((sum, item) => sum + roundMoney((item.deadWeightKg || 0) * item.unitPrice), 0)),
@@ -255,10 +259,19 @@ export const poultryApi = {
   async createInvoice(customerId: string, input: PoultryInvoiceInput) {
     const path = '/customers/' + encodeURIComponent(customerId) + '/invoices';
     if (typeof navigator !== 'undefined' && !navigator.onLine) return queuePoultryInvoice(customerId, input);
+    const operationId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : undefined;
+    const invoiceNo = operationId
+      ? 'PD-' + new Date().toISOString().slice(0, 10).replaceAll('-', '') + '-' + operationId.slice(0, 5).toUpperCase()
+      : undefined;
+    const requestInput = invoiceNo ? { ...input, invoiceNo } : input;
     try {
-      return await poultryRequest<PoultryInvoiceResult>(path, { method: 'POST', body: JSON.stringify(input) });
+      return await poultryRequest<PoultryInvoiceResult>(path, {
+        method: 'POST',
+        ...(operationId ? { headers: { 'Idempotency-Key': operationId } } : {}),
+        body: JSON.stringify(requestInput),
+      });
     } catch (error) {
-      if (shouldQueuePoultryWrite(error)) return queuePoultryInvoice(customerId, input, requestOperationId(error));
+      if (shouldQueuePoultryWrite(error)) return queuePoultryInvoice(customerId, input, requestOperationId(error) || operationId, invoiceNo);
       throw error;
     }
   },
