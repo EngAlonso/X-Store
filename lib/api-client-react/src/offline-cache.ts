@@ -200,6 +200,7 @@ function isQueueableXStoreUrl(url: string): boolean {
     if (typeof location !== "undefined" && parsed.origin !== location.origin) return false;
     const path = parsed.pathname;
     return path === "/api/xstore/sales" ||
+      path === "/api/xstore/poultry/customers" ||
       /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(path);
   } catch {
     return false;
