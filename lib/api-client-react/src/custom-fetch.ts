@@ -26,6 +26,7 @@ function isXStoreApiRequest(url: string): boolean {
       "/settings/",
       "/tenants",
       "/subscriptions",
+      "/subscription",
       "/platform",
       "/backup",
       "/database",
@@ -451,6 +452,7 @@ export async function customFetch<T = unknown>(
   const result = await parseSuccessBody(response, responseType, requestInfo);
   if (method === "GET" && isXStoreApiRequest(requestInfo.url) && isJsonMediaType(getMediaType(response.headers))) {
     await cacheXStoreApiResponse(requestInfo.url, result, isXStoreSessionRequest(requestInfo.url));
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("xstore:online-data-restored"));
   }
   if (method === "POST" && /\/api\/xstore\/auth\/logout\/?(?:\?.*)?$/.test(requestInfo.url)) {
     await clearCachedXStoreSession();
