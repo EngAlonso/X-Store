@@ -222,7 +222,7 @@ async function nextOutboxSequence(): Promise<number> {
     let sequence = 1;
     request.onsuccess = () => {
       const current = Number((request.result as { value?: unknown } | undefined)?.value || 0);
-      sequence = current + 1;
+      sequence = Math.max(current + 1, Date.now() + 1000);
       store.put({ key: "outbox-sequence", value: sequence });
     };
     request.onerror = () => reject(request.error ?? new Error("تعذر ترتيب العمليات المحفوظة."));
