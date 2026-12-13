@@ -303,9 +303,14 @@ export const poultryApi = {
       return await poultryRequest<PoultryStatement>('/customers/' + encodeURIComponent(customerId) + '/statement?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
     } catch (error) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        const customers = await this.listCustomers();
+        const customers = await poultryApi.listCustomers();
         const customer = customers.find(row => row.id === customerId);
-        if (customer) return { customer, from, to, openingBalance: 0, summary: { totalKg: 0, sales: 0, paid: 0, remaining: 0 }, rows: [] };
+        if (customer) {
+          const emptyStatement: PoultryStatement = { customer, from, to, openingBalance: 0, summary: { totalKg: 0, sales: 0, paid: 0, remaining: 0 }, rows: [] };
+          const statementUrl = '/api/xstore/poultry/customers/' + encodeURIComponent(customerId) + '/statement?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to);
+          await cacheXStoreApiResponse(statementUrl, emptyStatement);
+          return emptyStatement;
+        }
       }
       throw error;
     }
