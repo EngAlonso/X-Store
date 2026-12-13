@@ -1157,6 +1157,11 @@ export function PoultryInvoicesPage({ session }: { session: SessionUser | null }
   }
 
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    const refreshAfterSync = () => { void load(); };
+    window.addEventListener('xstore:offline-queue-synced', refreshAfterSync);
+    return () => window.removeEventListener('xstore:offline-queue-synced', refreshAfterSync);
+  }, [from, to, search]);
 
   const invoices = data?.invoices || [];
 
