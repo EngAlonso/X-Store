@@ -12,6 +12,10 @@ export type AuthTokenGetter = () => Promise<string | null> | string | null;
 
 const NO_BODY_STATUS = new Set([204, 205, 304]);
 
+function notifyOfflineFallback(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("xstore:offline-fallback"));
+}
+
 function isXStoreApiRequest(url: string): boolean {
   try {
     const path = new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost").pathname;
@@ -413,7 +417,10 @@ export async function customFetch<T = unknown>(
     }
     if (method === "GET" && isXStoreApiRequest(requestInfo.url)) {
       const cached = await getCachedXStoreApiResponse<T>(requestInfo.url);
-      if (cached !== null) return cached;
+      if (cached !== null) {
+        notifyOfflineFallback();
+        return cached;
+      }
     }
     throw error;
   }
@@ -422,7 +429,10 @@ export async function customFetch<T = unknown>(
     const errorData = await parseErrorBody(response, method);
     if (method === "GET" && response.status >= 500 && isXStoreApiRequest(requestInfo.url)) {
       const cached = await getCachedXStoreApiResponse<T>(requestInfo.url);
-      if (cached !== null) return cached;
+      if (cached !== null) {
+        notifyOfflineFallback();
+        return cached;
+      }
     }
     const apiError = new ApiError(response, errorData, requestInfo);
     const idempotencyKey = headers.get("idempotency-key");
