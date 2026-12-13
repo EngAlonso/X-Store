@@ -469,7 +469,7 @@ router.post("/xstore/poultry/customers/:customerId/payments", async (req, res): 
   if (operationId) {
     const [existing] = await db.select().from(xstorePoultryPayments).where(eq(xstorePoultryPayments.id, operationId)).limit(1);
     if (existing) {
-      if (existing.tenantId !== user.tenantId || existing.customerId !== customer.id || existing.cashierUserId !== user.id) { res.status(409).json({ error: "معرّف العملية مستخدم في عملية أخرى." }); return; }
+      if (existing.tenantId !== user.tenantId || existing.customerId !== customer.id || existing.cashierUserId !== user.id || toNumber(existing.amount) <= 0) { res.status(409).json({ error: "معرّف العملية مستخدم في عملية أخرى." }); return; }
       res.status(200).json({ id: existing.id, amount: roundMoney(toNumber(existing.amount)), createdAt: iso(existing.createdAt), collectorName: user.name });
       return;
     }
