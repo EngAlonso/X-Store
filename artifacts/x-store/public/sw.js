@@ -182,7 +182,7 @@ async function syncOfflineOperations() {
         transaction.oncomplete = resolve;
         transaction.onerror = () => reject(transaction.error);
       });
-      if (response.status === 401 || response.status === 403 || response.status >= 500) break;
+      if (response.status === 401 || response.status >= 500) break;
     }
 
     if (synced > 0) {
