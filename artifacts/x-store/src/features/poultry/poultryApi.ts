@@ -213,6 +213,31 @@ async function queuePoultryInvoice(customerId: string, input: PoultryInvoiceInpu
   return result;
 }
 
+async function queuePoultryCustomer(input: PoultryCustomerInput, operationId?: string): Promise<PoultryCustomerRecord> {
+  const id = operationId || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : '');
+  if (!id) throw new Error('هذا المتصفح لا يدعم إنشاء معرّفات آمنة للعمليات.');
+  const now = new Date().toISOString();
+  const customer: PoultryCustomer = {
+    id,
+    name: input.name.trim(),
+    phone: input.phone?.trim() || '',
+    shopName: input.shopName?.trim() || null,
+    shopAddress: input.shopAddress?.trim() || null,
+    createdAt: now,
+    updatedAt: now,
+    balance: 0,
+    totalSales: 0,
+    totalPaid: 0,
+  };
+  await queueXStoreOfflineOperation('/api/xstore/poultry/customers', input, id);
+  await updateCachedXStoreApiResponses('/api/xstore/poultry/customers?', value =>
+    Array.isArray(value) && !(value as PoultryCustomer[]).some(row => row.id === id)
+      ? [customer, ...(value as PoultryCustomer[])]
+      : value,
+  );
+  return customer;
+}
+
 async function queuePoultryPayment(customerId: string, amount: number, note?: string, operationId?: string): Promise<PoultryPaymentResult> {
   const action = note === undefined ? 'payments' : 'manual-debt';
   const path = '/customers/' + encodeURIComponent(customerId) + '/' + action;
@@ -261,14 +286,29 @@ export const poultryApi = {
       throw error;
     }
   },
-  createCustomer(input: PoultryCustomerInput) {
-    return poultryRequest<PoultryCustomerRecord>('/customers', { method: 'POST', body: JSON.stringify(input) });
+  async createCustomer(input: PoultryCustomerInput) {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return queuePoultryCustomer(input);
+    try {
+      return await poultryRequest<PoultryCustomerRecord>('/customers', { method: 'POST', body: JSON.stringify(input) });
+    } catch (error) {
+      if (shouldQueuePoultryWrite(error)) return queuePoultryCustomer(input, requestOperationId(error));
+      throw error;
+    }
   },
   updateCustomer(customerId: string, input: PoultryCustomerInput) {
     return poultryRequest<PoultryCustomerRecord>('/customers/' + encodeURIComponent(customerId), { method: 'PATCH', body: JSON.stringify(input) });
   },
-  getStatement(customerId: string, from: string, to: string) {
-    return poultryRequest<PoultryStatement>('/customers/' + encodeURIComponent(customerId) + '/statement?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
+  async getStatement(customerId: string, from: string, to: string) {
+    try {
+      return await poultryRequest<PoultryStatement>('/customers/' + encodeURIComponent(customerId) + '/statement?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
+    } catch (error) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const customers = await this.listCustomers();
+        const customer = customers.find(row => row.id === customerId);
+        if (customer) return { customer, from, to, openingBalance: 0, summary: { totalKg: 0, sales: 0, paid: 0, remaining: 0 }, rows: [] };
+      }
+      throw error;
+    }
   },
   async createInvoice(customerId: string, input: PoultryInvoiceInput) {
     const path = '/customers/' + encodeURIComponent(customerId) + '/invoices';
