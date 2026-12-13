@@ -386,9 +386,12 @@ router.post("/xstore/poultry/customers/:customerId/invoices", async (req, res): 
 
   const amountPaid = Math.min(total, amountReceived);
   const extraCollection = roundMoney(Math.max(0, amountReceived - total));
-  const invoiceNo = operationId
-    ? "PD-OFF-" + operationId.replaceAll("-", "").slice(0, 24).toUpperCase()
-    : "PD-" + new Date().toISOString().slice(0,10).replaceAll("-","") + "-" + Math.random().toString(36).slice(2,7).toUpperCase();
+  const requestedInvoiceNo = typeof req.body?.invoiceNo === "string" ? req.body.invoiceNo.trim() : "";
+  if (requestedInvoiceNo && !/^[A-Za-z0-9_-]{1,80}$/.test(requestedInvoiceNo)) {
+    res.status(400).json({ error: "رقم الفاتورة غير صالح." });
+    return;
+  }
+  const invoiceNo = requestedInvoiceNo || "PD-" + new Date().toISOString().slice(0,10).replaceAll("-","") + "-" + Math.random().toString(36).slice(2,7).toUpperCase();
 
   const invoice = await db.transaction(async tx => {
     const [created] = await tx.insert(xstorePoultryInvoices).values({
