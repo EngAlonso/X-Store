@@ -1,3 +1,4 @@
+import { cacheXStoreApiResponse, getCachedXStoreApiResponse } from "@workspace/api-client-react";
 export type PoultryCustomerRecord = {
   id: string;
   name: string;
@@ -91,16 +92,29 @@ export type PoultryInvoiceInput = { items: Array<{ productName: string; quantity
 async function poultryRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  const response = await fetch('/api/xstore/poultry' + path, {
-    ...init,
-    credentials: 'include',
-    cache: 'no-store',
-    headers,
-  });
+  const url = '/api/xstore/poultry' + path;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...init,
+      credentials: 'include',
+      cache: 'no-store',
+      headers,
+    });
+  } catch (error) {
+    if (!init?.method || init.method.toUpperCase() === 'GET') {
+      const cached = await getCachedXStoreApiResponse<T>(url);
+      if (cached !== null) return cached;
+    }
+    throw error;
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = payload && typeof payload.error === 'string' ? payload.error : 'تعذر تنفيذ العملية.';
     throw new Error(message);
+  }
+  if (!init?.method || init.method.toUpperCase() === 'GET') {
+    await cacheXStoreApiResponse(url, payload);
   }
   return payload as T;
 }
