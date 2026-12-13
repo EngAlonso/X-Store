@@ -19,11 +19,19 @@ function notifyOfflineFallback(): void {
 function isXStoreApiRequest(url: string): boolean {
   try {
     const path = new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost").pathname;
-    return path === "/api/xstore/session" ||
-      path === "/api/xstore/products" ||
-      path === "/api/xstore/sales" ||
-      path === "/api/xstore/held-sales" ||
-      path.startsWith("/api/xstore/poultry/") && !path.includes("/backup");
+    if (path === "/api/xstore/session") return true;
+    if (!path.startsWith("/api/xstore/")) return false;
+    const excluded = [
+      "/auth/",
+      "/settings/",
+      "/tenants",
+      "/subscriptions",
+      "/platform",
+      "/backup",
+      "/database",
+      "/offline-license",
+    ];
+    return !excluded.some(segment => path.includes(segment));
   } catch {
     return false;
   }
