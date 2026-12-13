@@ -98,7 +98,7 @@ async function poultryRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || 'GET').toUpperCase();
   const offlineCapableWrite =
     method === 'POST' &&
-      (url === '/api/xstore/poultry/customers' || /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(url)) ||
+      (url === '/api/xstore/poultry/customers' || url === '/api/xstore/poultry/farm/entries' || /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(url)) ||
     method === 'PATCH' && /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+$/i.test(url);
   if (
     offlineCapableWrite &&
@@ -211,6 +211,34 @@ async function queuePoultryInvoice(customerId: string, input: PoultryInvoiceInpu
       ...statement,
       summary: { ...statement.summary, totalKg: roundMoney(statement.summary.totalKg + input.items.reduce((sum, item) => sum + item.quantityKg, 0)), sales: roundMoney(statement.summary.sales + total), paid: roundMoney(statement.summary.paid + amountReceived), remaining: roundMoney(statement.summary.remaining + delta) },
       rows: [...(paymentRow ? [paymentRow] : []), invoiceRow, ...statement.rows],
+    };
+  });
+  return result;
+}
+
+async function queuePoultryFarmEntry(input: { productName: string; quantityKg: number; unitCost: number; note?: string }, operationId?: string) {
+  const id = operationId || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : '');
+  if (!id) throw new Error('هذا المتصفح لا يدعم إنشاء معرّفات آمنة للعمليات.');
+  const productName = input.productName.trim();
+  const quantityKg = roundMoney(input.quantityKg);
+  const unitCost = roundMoney(input.unitCost);
+  const note = input.note?.trim() || null;
+  const createdAt = new Date().toISOString();
+  const result = { id, productName, quantityKg, unitCost, note, createdAt };
+  await queueXStoreOfflineOperation('/api/xstore/poultry/farm/entries', { ...input, productName, quantityKg, unitCost, note }, id);
+  const totalCost = roundMoney(quantityKg * unitCost);
+  await updateCachedXStoreApiResponses('/api/xstore/poultry/farm/summary', value => {
+    if (!value || typeof value !== 'object' || !('stock' in value) || !('summary' in value) || !('movements' in value)) return value;
+    const farm = value as PoultryFarmSummary;
+    const existing = farm.stock.find(row => row.productName.toLocaleLowerCase() === productName.toLocaleLowerCase());
+    const stock = existing
+      ? farm.stock.map(row => row.productName === existing.productName ? { ...row, quantityKg: roundMoney(row.quantityKg + quantityKg), costValue: roundMoney(row.costValue + totalCost) } : row)
+      : [...farm.stock, { productName, quantityKg, costValue: totalCost }];
+    return {
+      ...farm,
+      stock,
+      summary: { ...farm.summary, currentKg: roundMoney(farm.summary.currentKg + quantityKg), currentCostValue: roundMoney(farm.summary.currentCostValue + totalCost), periodInKg: roundMoney(farm.summary.periodInKg + quantityKg), periodInCost: roundMoney(farm.summary.periodInCost + totalCost) },
+      movements: [{ id, type: 'in' as const, productName, quantityKg, unitCost, totalCost, note, invoiceId: null, createdAt }, ...farm.movements],
     };
   });
   return result;
@@ -401,7 +429,15 @@ export const poultryApi = {
   },
   financialReport(from: string, to: string) { return poultryRequest<PoultryFinancialReport>('/reports/financial?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to)); },
   farmSummary(from='',to=''){const params=new URLSearchParams();if(from)params.set('from',from);if(to)params.set('to',to);return poultryRequest<PoultryFarmSummary>('/farm/summary'+(params.toString()?'?'+params.toString():''));},
-  addFarmEntry(input:{productName:string;quantityKg:number;unitCost:number;note?:string}){return poultryRequest<{id:string;productName:string;quantityKg:number;unitCost:number;note:string|null;createdAt:string}>('/farm/entries',{method:'POST',body:JSON.stringify(input)});},
+  async addFarmEntry(input:{productName:string;quantityKg:number;unitCost:number;note?:string}){
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return queuePoultryFarmEntry(input);
+    try {
+      return await poultryRequest<{id:string;productName:string;quantityKg:number;unitCost:number;note:string|null;createdAt:string}>('/farm/entries',{method:'POST',body:JSON.stringify(input)});
+    } catch (error) {
+      if (shouldQueuePoultryWrite(error)) return queuePoultryFarmEntry(input, requestOperationId(error));
+      throw error;
+    }
+  },
   notifications() {
     return poultryRequest<PoultryNotification[]>('/notifications');
   },
