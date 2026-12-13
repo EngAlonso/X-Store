@@ -79,7 +79,7 @@ export type PoultryFinancialReport = {
   outstanding: number; totalKg: number; customerCount: number; averageInvoice: number;
   costOfGoodsSold: number; grossProfit: number;
 };
-export type PoultryFarmSummary={stock:Array<{productName:string;quantityKg:number;costValue:number}>;movements:Array<{id:string;type:'in'|'out';productName:string;quantityKg:number;unitCost:number;totalCost:number;note:string|null;invoiceId:string|null;createdAt:string}>;summary:{currentKg:number;currentCostValue:number;periodInKg:number;periodOutKg:number;periodInCost:number;periodOutCost:number}};
+export type PoultryFarmSummary={stock:Array<{productName:string;quantityKg:number;costValue:number;pendingOfflineKg?:number}>;movements:Array<{id:string;type:'in'|'out';productName:string;quantityKg:number;unitCost:number;totalCost:number;note:string|null;invoiceId:string|null;createdAt:string}>;summary:{currentKg:number;currentCostValue:number;periodInKg:number;periodOutKg:number;periodInCost:number;periodOutCost:number;pendingOfflineKg?:number}};
 export type PoultryNotification = {
   id: string;
   type: 'invoice' | 'payment';
