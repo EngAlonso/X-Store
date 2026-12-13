@@ -186,7 +186,7 @@ export type XStoreOfflineOperation = {
   id: string;
   userId: string;
   url: string;
-  method: "POST";
+  method: "POST" | "PATCH";
   body: string;
   createdAt: number;
   attempts: number;
@@ -194,14 +194,18 @@ export type XStoreOfflineOperation = {
   lastError: string | null;
 };
 
+function methodQueueablePath(path: string): boolean {
+  return path === "/api/xstore/sales" ||
+    path === "/api/xstore/poultry/customers" ||
+    /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/?$/i.test(path) ||
+    /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(path);
+}
+
 function isQueueableXStoreUrl(url: string): boolean {
   try {
     const parsed = new URL(url, typeof location !== "undefined" ? location.origin : "http://localhost");
     if (typeof location !== "undefined" && parsed.origin !== location.origin) return false;
-    const path = parsed.pathname;
-    return path === "/api/xstore/sales" ||
-      path === "/api/xstore/poultry/customers" ||
-      /^\/api\/xstore\/poultry\/customers\/[0-9a-f-]+\/(?:invoices|payments|manual-debt)$/i.test(path);
+    return methodQueueablePath(parsed.pathname);
   } catch {
     return false;
   }
@@ -241,7 +245,7 @@ async function deleteOutboxOperation(id: string): Promise<void> {
   });
 }
 
-export async function queueXStoreOfflineOperation(url: string, body: unknown, operationId?: string): Promise<string> {
+export async function queueXStoreOfflineOperation(url: string, body: unknown, operationId?: string, method: "POST" | "PATCH" = "POST"): Promise<string> {
   if (!isQueueableXStoreUrl(url)) throw new Error("هذه العملية غير مفعّلة للحفظ دون اتصال.");
   const userId = await readActiveUserId();
   if (!userId) throw new Error("افتح النظام بالإنترنت مرة واحدة قبل استخدامه دون اتصال.");
@@ -256,7 +260,7 @@ export async function queueXStoreOfflineOperation(url: string, body: unknown, op
     id,
     userId,
     url,
-    method: "POST",
+    method,
     body: JSON.stringify(body),
     createdAt: Date.now(),
     attempts: 0,
