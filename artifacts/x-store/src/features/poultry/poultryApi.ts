@@ -244,8 +244,22 @@ async function queuePoultryPayment(customerId: string, amount: number, note?: st
 }
 
 export const poultryApi = {
-  listCustomers(search = '') {
-    return poultryRequest<PoultryCustomer[]>('/customers?search=' + encodeURIComponent(search));
+  async listCustomers(search = '') {
+    const path = '/customers?search=' + encodeURIComponent(search);
+    try {
+      return await poultryRequest<PoultryCustomer[]>(path);
+    } catch (error) {
+      if (search.trim()) {
+        const cachedAll = await getCachedXStoreApiResponse<PoultryCustomer[]>('/api/xstore/poultry/customers?search=');
+        if (cachedAll) {
+          const term = search.trim().toLocaleLowerCase();
+          return cachedAll.filter(customer =>
+            [customer.name, customer.phone, customer.shopName || ''].some(value => value.toLocaleLowerCase().includes(term)),
+          );
+        }
+      }
+      throw error;
+    }
   },
   createCustomer(input: PoultryCustomerInput) {
     return poultryRequest<PoultryCustomerRecord>('/customers', { method: 'POST', body: JSON.stringify(input) });
