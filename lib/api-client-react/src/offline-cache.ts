@@ -350,7 +350,7 @@ export async function flushXStoreOfflineQueue(): Promise<{ synced: number; pendi
         status: blocked ? "blocked" : "pending",
         lastError: message,
       });
-      if (blocked || response.status >= 500) break;
+      if (response.status === 401 || response.status === 403 || response.status >= 500) break;
     } catch {
       await writeOutboxOperation({
         ...operation,
