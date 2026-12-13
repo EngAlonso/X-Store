@@ -978,6 +978,7 @@ function AppShell({ children, user, refetch }: { children: ReactNode; user: Sess
     const onQueueChanged = () => { void refreshSummary(); };
     const onServiceWorkerMessage = (event: MessageEvent) => {
       if (event.data?.type !== 'XSTORE_OFFLINE_QUEUE_SYNCED') return;
+      window.dispatchEvent(new CustomEvent('xstore:offline-queue-synced', { detail: { synced: event.data.synced } }));
       void refreshSummary();
       void Promise.all([
         qc.invalidateQueries({ queryKey: getListXStoreProductsQueryKey() }),
